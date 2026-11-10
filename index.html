@@ -18,13 +18,11 @@
     * { box-sizing: border-box; } /* 너비와 높이에 테두리·안쪽 여백을 포함해 계산합니다. */
     /* 화면을 꽉 채우고, 계산기 카드를 가운데에 놓습니다. */
     body {
-      height: 100vh; /* 브라우저 화면 높이를 기본값으로 사용합니다. */
-      height: 100svh; /* 모바일 브라우저 주소창을 고려한 실제 화면 높이입니다. */
-      min-height: 400px; /* 화면 내용이 너무 납작해지지 않도록 최소 높이를 둡니다. */
+      min-height: max(100vh, 400px); /* 내용이 길면 스크롤하고, 화면 높이는 최소 400px로 둡니다. */
       margin: 0; /* 브라우저가 기본으로 넣는 바깥 여백을 없앱니다. */
       display: grid; /* 자식 요소를 격자 레이아웃으로 배치합니다. */
       place-items: center; /* 카드를 가로·세로 가운데에 놓습니다. */
-      overflow: hidden; /* 화면 바깥으로 넘치는 스크롤을 숨깁니다. */
+      overflow-x: hidden; /* 가로로 넘치는 요소만 숨기고 세로 스크롤은 허용합니다. */
       padding: 12px; /* 화면 가장자리와 카드 사이에 여백을 둡니다. */
       background: radial-gradient(ellipse at 12% 8%, #e1e9ff, transparent 34%),
                   radial-gradient(ellipse at 92% 88%, #eee4ff, transparent 32%), #f7f8fc;
@@ -46,8 +44,7 @@
     button:focus-visible { outline: 3px solid #aaa2ff; outline-offset: 3px; } /* 키보드로 선택된 버튼에 표시를 합니다. */
     /* 흰색 둥근 계산기 카드의 크기와 그림자입니다. */
     .card {
-      width: min(100%, 520px); /* 화면보다 넓어지지 않고 최대 520px까지만 넓어집니다. */
-      max-height: 100%; /* 부모 화면 높이 안에 들어오도록 제한합니다. */
+      width: min(100%, 940px); /* 구구단과 앨범 표를 함께 보여줄 수 있는 너비입니다. */
       overflow: hidden; /* 카드 둥근 모서리 밖으로 내용이 나오지 않게 합니다. */
       border: 1px solid #e8eaf3; /* 카드의 얇은 테두리입니다. */
       border-radius: 24px; /* 카드 모서리를 둥글게 만듭니다. */
@@ -102,12 +99,21 @@
     .equations { display: grid; gap: 3px; } /* 곱셈 결과를 세로로 놓고 행 사이 간격을 둡니다. */
     .equation { padding: 4px 12px; border: 1px solid #ececf5; border-radius: 10px; background: #fff; color: #55596f; font-size: 13px; font-variant-numeric: tabular-nums; } /* 곱셈 한 줄의 여백과 테두리입니다. */
     .equation strong { color: #5549c9; } /* 곱셈의 답만 강조 색으로 표시합니다. */
+    .albums { padding: 18px 30px 24px; border-top: 1px solid #f0f1f6; }
+    .album-status { margin: 8px 0 12px; color: #777b91; font-size: 13px; }
+    .table-wrap { max-height: 420px; overflow: auto; border: 1px solid #ececf5; border-radius: 12px; }
+    .album-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+    .album-table th, .album-table td { padding: 9px 12px; border-bottom: 1px solid #f0f1f6; }
+    .album-table th { position: sticky; top: 0; background: #f7f7fc; color: #55596f; }
+    .album-table td { overflow-wrap: anywhere; }
+    .album-table tr:last-child td { border-bottom: 0; }
     .footer { padding: 0 30px 18px; } /* 아래쪽 닫기 버튼 주변의 여백입니다. */
     .footer button { width: 100%; height: 38px; border: 1px solid #e6e7f0; background: #f7f7fb; color: #55596f; } /* 아래 닫기 버튼을 카드 너비에 맞춥니다. */
     .footer button:hover { background: #ededf6; color: #34364c; } /* 마우스를 올렸을 때 닫기 버튼의 색입니다. */
     /* 좁은 화면에서는 좌우 여백과 버튼 너비를 줄입니다. */
     @media (max-width: 420px) {
       .intro, .results { padding-left: 20px; padding-right: 20px; } /* 양옆 안쪽 여백을 줄입니다. */
+      .albums { padding-right: 20px; padding-left: 20px; }
       .footer { padding-right: 20px; padding-left: 20px; } /* 닫기 버튼 여백도 같은 크기로 맞춥니다. */
       form { gap: 7px; } /* 입력칸과 결과 버튼 사이를 좁힙니다. */
       form button { min-width: 84px; padding: 0 12px; } /* 작은 화면에서 결과 버튼을 줄입니다. */
@@ -177,6 +183,16 @@
       <div class="heading"><h2 id="title"></h2><span class="hint">1부터 9까지</span></div>
       <div class="equations" id="equations"></div>
     </section>
+    <section class="albums" id="albums" aria-labelledby="albums-title" hidden>
+      <div class="heading"><h2 id="albums-title">Album 테이블</h2><span class="hint">SQLite 데이터베이스</span></div>
+      <p class="album-status" id="album-status" role="status">앨범 정보를 불러오는 중입니다.</p>
+      <div class="table-wrap" id="album-table-wrap" hidden>
+        <table class="album-table">
+          <thead id="album-head"></thead>
+          <tbody id="album-body"></tbody>
+        </table>
+      </div>
+    </section>
     <!-- 아래쪽 닫기 버튼입니다. 위쪽 아이콘과 같은 기능을 합니다. -->
     <!-- type=button은 form 제출을 막고, data-close로 닫기 동작을 연결합니다. -->
     <footer class="footer"><button type="button" data-close>닫기</button></footer>
@@ -189,6 +205,11 @@
     const results = document.querySelector("#results");
     const title = document.querySelector("#title");
     const equations = document.querySelector("#equations");
+    const albums = document.querySelector("#albums");
+    const albumStatus = document.querySelector("#album-status");
+    const albumTableWrap = document.querySelector("#album-table-wrap");
+    const albumHead = document.querySelector("#album-head");
+    const albumBody = document.querySelector("#album-body");
 
     // 입력이 잘못되면 안내하고, 결과를 감춘 뒤 입력값을 전체 선택합니다.
     function showError(text) {
@@ -230,11 +251,60 @@
       results.hidden = false;
     }
 
+    // 구구단을 성공적으로 출력한 뒤 서버 API를 통해 Album 테이블을 가져옵니다.
+    async function loadAlbums() {
+      albums.hidden = false;
+      albumStatus.textContent = "앨범 정보를 불러오는 중입니다.";
+      albumTableWrap.hidden = true;
+      albumHead.replaceChildren();
+      albumBody.replaceChildren();
+
+      try {
+        const response = await fetch("/api/albums");
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "서버에서 앨범 정보를 가져오지 못했습니다.");
+        const data = payload.albums;
+        if (!Array.isArray(data) || data.length === 0) {
+          albumStatus.textContent = "Album 테이블에 표시할 데이터가 없습니다.";
+          return;
+        }
+
+        const columns = Object.keys(data[0]);
+        const headerRow = document.createElement("tr");
+        columns.forEach((column) => {
+          const header = document.createElement("th");
+          header.scope = "col";
+          header.textContent = column === "TitleKo" ? "Title (한글 번역)" : column;
+          headerRow.append(header);
+        });
+        albumHead.append(headerRow);
+
+        const rows = document.createDocumentFragment();
+        data.forEach((album) => {
+          const row = document.createElement("tr");
+          columns.forEach((column) => {
+            const cell = document.createElement("td");
+            cell.textContent = column === "TitleKo" && !album[column]
+              ? "번역 실패"
+              : album[column] == null ? "" : String(album[column]);
+            row.append(cell);
+          });
+          rows.append(row);
+        });
+        albumBody.append(rows);
+        albumStatus.textContent = `${data.length}개 앨범 표시 · 제목 번역 실패 ${payload.translationFailures || 0}개`;
+        albumTableWrap.hidden = false;
+      } catch (error) {
+        albumStatus.textContent = `앨범 조회 실패: ${error.message} (서버와 DB 파일을 확인하세요.)`;
+      }
+    }
+
     // 입력할 때마다 즉시 갱신하고, 제출할 때는 빈 값 검사도 요청합니다.
     input.addEventListener("input", () => showResults());
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       showResults(true);
+      if (!results.hidden) loadAlbums();
       input.focus();
     });
 

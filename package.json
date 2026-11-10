@@ -1,0 +1,12 @@
+{
+  "name": "multiplication-album-viewer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "구구단을 출력하고 SQLite Album 테이블을 표시하는 웹 프로그램",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

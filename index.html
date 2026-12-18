@@ -154,9 +154,42 @@
     }
     /* 사용자가 애니메이션 최소화를 선택했으면 움직임을 줄입니다. */
     @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }
+
+    /* ───── 왼쪽 메뉴 (회의록 관리 화면 meetings.html 과 같은 모양) ───── */
+    body.with-nav { margin-left: 200px; } /* 메뉴 너비만큼 본문을 오른쪽으로 밀어 겹치지 않게 합니다. */
+    .side-nav {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; /* 화면 왼쪽에 고정합니다. */
+      width: 200px; padding: 20px 12px; /* 메뉴 너비와 안쪽 여백입니다. */
+      display: flex; flex-direction: column; gap: 4px; /* 메뉴 항목을 세로로 놓습니다. */
+      background: #fff; border-right: 1px solid #e8eaf3; /* 흰 배경과 오른쪽 구분선입니다. */
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    }
+    .side-nav .brand { margin: 0 10px 16px; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: #6558d9; } /* 메뉴 위 작은 제목입니다. */
+    .side-nav a {
+      display: flex; align-items: center; gap: 10px; /* 아이콘과 글자를 한 줄에 놓습니다. */
+      padding: 10px 12px; border-radius: 10px; /* 메뉴 한 칸의 여백과 둥근 모서리입니다. */
+      color: #55596f; text-decoration: none; font-size: 15px; font-weight: 600;
+    }
+    .side-nav a:hover { background: #f3f2ff; color: #20233a; } /* 마우스를 올리면 배경을 칠합니다. */
+    .side-nav a[aria-current="page"] { background: #6558d9; color: #fff; } /* 지금 보고 있는 화면의 메뉴를 강조합니다. */
+    .side-nav a:focus-visible { outline: 3px solid #aaa2ff; outline-offset: 2px; } /* 키보드로 선택한 메뉴를 표시합니다. */
+    .side-nav .icon { width: 22px; text-align: center; } /* 아이콘 자리 너비를 맞춥니다. */
+    /* 좁은 화면에서는 메뉴를 위쪽 가로 막대로 바꿉니다. */
+    @media (max-width: 720px) {
+      body.with-nav { margin-left: 0; margin-top: 56px; min-height: calc(100vh - 56px); }
+      .side-nav { bottom: auto; right: 0; width: auto; height: 56px; padding: 8px 12px; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid #e8eaf3; }
+      .side-nav .brand { display: none; }
+      .side-nav a { padding: 8px 12px; font-size: 14px; }
+    }
   </style>
 </head>
-<body>
+<body class="with-nav">
+  <!-- 왼쪽 메뉴: 구구단(이 화면)과 회의록 관리 화면으로 이동합니다. aria-current 는 지금 화면을 알려 줍니다. -->
+  <nav class="side-nav" aria-label="메인 메뉴">
+    <div class="brand">MY PROJECT</div>
+    <a href="/" aria-current="page"><span class="icon" aria-hidden="true">🔢</span>구구단</a>
+    <a href="/meetings"><span class="icon" aria-hidden="true">📋</span>회의록 관리</a>
+  </nav>
   <main class="card">
     <!-- 단 입력과 계산 버튼이 있는 영역입니다. -->
     <section class="intro" aria-labelledby="page-title">

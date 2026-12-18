@@ -94,12 +94,39 @@
       background: #20233a; color: #fff; padding: 10px 18px; border-radius: 10px; opacity: 0; transition: .2s; pointer-events: none;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    /* ───── 왼쪽 메뉴 (메인 화면 index.html 과 같은 모양) ───── */
+    body.with-nav { margin-left: 200px; }
+    .side-nav {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 200px; padding: 20px 12px;
+      display: flex; flex-direction: column; gap: 4px; background: #fff; border-right: 1px solid var(--line);
+    }
+    .side-nav .brand { margin: 0 10px 16px; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--brand); }
+    .side-nav a {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+      color: #55596f; text-decoration: none; font-size: 15px; font-weight: 600;
+    }
+    .side-nav a:hover { background: var(--soft); color: #20233a; }
+    .side-nav a[aria-current="page"] { background: var(--brand); color: #fff; }
+    .side-nav a:focus-visible { outline: 3px solid #aaa2ff; outline-offset: 2px; }
+    .side-nav .icon { width: 22px; text-align: center; }
+    @media (max-width: 720px) {
+      body.with-nav { margin-left: 0; margin-top: 56px; }
+      header { top: 56px; }
+      .side-nav { bottom: auto; right: 0; width: auto; height: 56px; padding: 8px 12px; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); }
+      .side-nav .brand { display: none; }
+      .side-nav a { padding: 8px 12px; font-size: 14px; }
+    }
   </style>
 </head>
-<body>
+<body class="with-nav">
+  <!-- 왼쪽 메뉴: 구구단 화면과 회의록 관리(이 화면)로 이동합니다. -->
+  <nav class="side-nav" aria-label="메인 메뉴">
+    <div class="brand">MY PROJECT</div>
+    <a href="/"><span class="icon" aria-hidden="true">🔢</span>구구단</a>
+    <a href="/meetings" aria-current="page"><span class="icon" aria-hidden="true">📋</span>회의록 관리</a>
+  </nav>
   <header>
     <h1>📋 회의록 관리</h1>
-    <a href="/">← 구구단 / 앨범 화면</a>
     <span class="spacer"></span>
     <button class="btn" id="newBtn" type="button">+ 새 회의록 작성</button>
   </header>

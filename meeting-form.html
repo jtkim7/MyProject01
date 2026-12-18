@@ -1,0 +1,579 @@
+<!doctype html>
+<!-- 회의록 작성·보기 화면입니다. 회의록 관리 화면(meetings.html)이 이 화면을 팝업으로 띄웁니다. -->
+<!-- 주소: /meetings/form (새 작성), /meetings/form?id=번호 (보기), /meetings/form?id=번호&mode=edit (수정) -->
+<!-- 팝업 안에서 저장·삭제·닫기가 일어나면 postMessage 로 관리 화면에 알려 목록을 새로 고치게 합니다. -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>회의록</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      color: #20233a;
+      background: #fff;
+      --brand: #6558d9;
+      --brand-dark: #5145c4;
+      --line: #e8eaf3;
+      --muted: #6b6f86;
+      --soft: #f3f2ff;
+      --danger: #d64545;
+      --doc-line: #9aa0b4;   /* 양식 표 테두리 */
+      --doc-head: #d9d9d9;   /* 양식의 회색 제목 칸 */
+      --doc-col: #dce6f1;    /* 양식의 하늘색 열 제목 칸 */
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+
+    /* 공통 버튼 */
+    .btn {
+      border: 0; border-radius: 10px; padding: 7px 14px; cursor: pointer; font-size: .88rem;
+      background: var(--brand); color: #fff; font-weight: 700; transition: .15s; white-space: nowrap;
+    }
+    .btn:hover { background: var(--brand-dark); }
+    .btn.ghost { background: #fff; color: #20233a; border: 1px solid var(--line); font-weight: 600; }
+    .btn.ghost:hover { background: var(--soft); }
+    .btn.danger { background: #fff; color: var(--danger); border: 1px solid #f2caca; font-weight: 600; }
+    .btn.danger:hover { background: #fdf0f0; }
+    .btn.small { padding: 5px 12px; font-size: .82rem; font-weight: 600; }
+    .btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid #aaa2ff; outline-offset: 0;
+    }
+
+    /* 팝업 위쪽의 제목·버튼 줄 */
+    .bar {
+      position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 14px 22px; background: #fff; border-bottom: 1px solid var(--line);
+    }
+    .bar h1 { margin: 0; font-size: 1.05rem; }
+    .bar .mode { font-size: .75rem; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--brand); font-weight: 700; }
+    .bar .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .close-x {
+      border: 0; background: none; width: 34px; height: 34px; border-radius: 8px; cursor: pointer;
+      font-size: 1.2rem; color: var(--muted); margin-left: 4px;
+    }
+    .close-x:hover { background: #f1f2f8; color: #20233a; }
+
+    .empty { color: var(--muted); text-align: center; padding: 60px 16px; }
+    .tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .75rem; background: var(--soft); color: var(--brand); font-weight: 700; white-space: nowrap; }
+    /* 액션 아이템 상태별 색 */
+    .st-미착수 { background: #eef0f5; color: #555a70; }
+    .st-진행중 { background: #e3efff; color: #1d5fc4; }
+    .st-완료   { background: #e2f5e8; color: #1f7a3d; }
+    .st-지연   { background: #fde8e8; color: #c03434; }
+    .st-보류   { background: #fff4e0; color: #a5650b; }
+
+    /* ───── 회의록 양식 (작성·보기 공통) ───── */
+    .doc { padding: 22px 30px 30px; max-width: 1000px; margin: 0 auto; }
+    .doc-title { text-align: center; font-size: 1.7rem; letter-spacing: .6em; margin: 6px 0 20px; padding-left: .6em; }
+    .doc h3 { font-size: 1rem; margin: 22px 0 8px; display: flex; align-items: center; gap: 10px; }
+    .doc h3 .hint { font-weight: 400; font-size: .8rem; color: var(--muted); }
+    .doc h3 .btn { margin-left: auto; }
+
+    table.sheet { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .92rem; }
+    .sheet th, .sheet td { border: 1px solid var(--doc-line); padding: 7px 10px; vertical-align: top; text-align: left; }
+    .sheet th { background: var(--doc-head); font-weight: 700; text-align: center; vertical-align: middle; }
+    .sheet thead th { background: var(--doc-col); }
+    .sheet td.center { text-align: center; }
+    .sheet td.pre { white-space: pre-wrap; line-height: 1.6; }
+    .sheet ul { margin: 0; padding-left: 18px; line-height: 1.6; }
+    .sheet .muted { color: var(--muted); }
+
+    /* 작성할 때는 표 칸 안에 입력란을 넣습니다. */
+    .sheet.edit td { padding: 0; }
+    .sheet.edit td.center { padding: 7px 4px; }
+    .sheet.edit input, .sheet.edit select, .sheet.edit textarea {
+      width: 100%; border: 0; background: transparent; padding: 8px 10px; color: #20233a; font-size: .92rem;
+    }
+    .sheet.edit textarea { min-height: 96px; resize: vertical; line-height: 1.6; display: block; }
+    .sheet.edit input:hover, .sheet.edit textarea:hover, .sheet.edit select:hover { background: #fafaff; }
+    .sheet.edit .inline { display: flex; align-items: center; gap: 4px; }
+    .sheet.edit .inline input { width: auto; flex: 1; min-width: 0; }
+    .sheet.edit .inline span { color: var(--muted); }
+    .sheet .del {
+      border: 0; background: none; cursor: pointer; color: #a0a4b8; width: 100%; height: 100%; min-height: 34px; font-size: 1rem;
+    }
+    .sheet .del:hover { color: var(--danger); background: #fdf0f0; }
+    .req { color: var(--danger); }
+    .overdue { color: var(--danger); font-weight: 700; }
+    .meta-line { color: var(--muted); font-size: .8rem; margin-top: 20px; }
+
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); z-index: 10;
+      background: #20233a; color: #fff; padding: 10px 18px; border-radius: 10px; opacity: 0; transition: .2s; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 700px) { .doc { padding: 16px 12px; } .bar { padding: 10px 12px; } }
+
+    /* 인쇄할 때는 회의록 본문만 양식 그대로 출력합니다. */
+    @media print {
+      .bar, .meta-line { display: none !important; }
+      .sheet th, .sheet thead th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .sheet select { appearance: none; border: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <h1 id="barTitle">회의록</h1>
+    <span class="mode" id="barMode"></span>
+    <div class="actions" id="barActions"></div>
+    <button class="close-x" type="button" id="closeBtn" aria-label="닫기" title="닫기 (Esc)">✕</button>
+  </div>
+  <div id="content"><div class="empty">불러오는 중…</div></div>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    const DEFAULT_CATEGORIES = ["일반", "주간회의", "프로젝트", "고객미팅", "1:1"];
+    const STATUSES = ["미착수", "진행중", "완료", "지연", "보류"];
+
+    const params = new URLSearchParams(location.search);
+    const embedded = window.parent !== window; // 관리 화면의 팝업 안에서 열렸는지
+    let meeting = null;                        // 보고 있는 회의록 (새 작성이면 null)
+    let mode = params.get("id") ? (params.get("mode") === "edit" ? "edit" : "view") : "edit";
+    let dirty = false;                         // 작성 중에 고친 내용이 있는지
+    let categories = DEFAULT_CATEGORIES;
+
+    const $ = (id) => document.getElementById(id);
+    const today = () => new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD 형식
+
+    // HTML 특수문자를 바꿔서 입력 내용이 태그로 해석되지 않게 합니다.
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    const lines = (textValue) => String(textValue || "").split("\n").map((s) => s.trim()).filter(Boolean);
+
+    function toast(message) {
+      const el = $("toast");
+      el.textContent = message;
+      el.classList.add("show");
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    // 양식과 같은 "2026-12-11(금) 10:00 ~ 11:00" 형태의 일시 문자열
+    function formatWhen(m) {
+      if (!m.meetingDate) return "";
+      const day = "일월화수목금토"[new Date(m.meetingDate + "T00:00:00").getDay()];
+      const time = m.startTime || m.endTime ? ` ${m.startTime || ""} ~ ${m.endTime || ""}` : "";
+      return `${m.meetingDate}(${day})${time}`;
+    }
+    const isOverdue = (a) => a.status !== "완료" && a.status !== "보류" && a.due && a.due < today();
+
+    // ───── 관리 화면(부모 창)과 주고받기 ─────
+    function notify(type) {
+      if (embedded) window.parent.postMessage({ source: "meeting-form", type, id: meeting?.id ?? null }, location.origin);
+    }
+
+    // 닫기: 작성 중에 고친 내용이 있으면 한 번 물어봅니다.
+    function requestClose() {
+      if (mode === "edit" && dirty && !confirm("저장하지 않은 내용이 있습니다. 닫을까요?")) return;
+      if (embedded) notify("close");
+      else location.href = "/meetings";
+    }
+
+    window.addEventListener("message", (event) => {
+      if (event.origin === location.origin && event.data?.type === "requestClose") requestClose();
+    });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") requestClose(); });
+    $("closeBtn").onclick = requestClose;
+
+    // ───── 서버 통신 ─────
+    async function api(url, options = {}) {
+      const response = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `요청 실패 (${response.status})`);
+      }
+      return response.status === 204 ? null : response.json();
+    }
+
+    async function start() {
+      // 분류 자동완성 목록을 만들기 위해 전체 목록에서 분류만 모읍니다. (실패해도 작성은 가능)
+      api("/api/meetings")
+        .then((all) => { categories = [...new Set([...DEFAULT_CATEGORIES, ...all.map((m) => m.category).filter(Boolean)])]; })
+        .catch(() => {});
+      if (params.get("id")) {
+        try {
+          meeting = await api(`/api/meetings/${Number(params.get("id"))}`);
+        } catch (error) {
+          $("content").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+          renderBar();
+          return;
+        }
+      }
+      render();
+    }
+
+    function render() {
+      renderBar();
+      if (mode === "edit") renderEditor(meeting);
+      else renderDetail(meeting);
+      document.title = meeting ? `회의록 - ${meeting.title}` : "새 회의록";
+    }
+
+    // 위쪽 버튼 줄: 보기일 때와 작성일 때 버튼이 다릅니다.
+    function renderBar() {
+      $("barTitle").textContent = meeting ? meeting.title : "새 회의록";
+      $("barMode").textContent = !meeting ? "작성" : mode === "edit" ? "수정" : "보기";
+      if (!meeting && params.get("id")) { $("barActions").innerHTML = ""; return; }
+      $("barActions").innerHTML = mode === "edit"
+        ? `<button class="btn ghost" type="button" data-act="cancel">취소</button>
+           <button class="btn" type="button" data-act="save">저장</button>`
+        : `<button class="btn ghost" type="button" data-act="copy">텍스트 복사</button>
+           <button class="btn ghost" type="button" data-act="download">파일 저장(.md)</button>
+           <button class="btn ghost" type="button" data-act="print">인쇄</button>
+           <button class="btn" type="button" data-act="edit">수정</button>
+           <button class="btn danger" type="button" data-act="delete">삭제</button>`;
+    }
+
+    // ───── 보기 (양식 모양 그대로) ─────
+    const bullets = (textValue) => {
+      const items = lines(textValue);
+      return items.length ? `<ul>${items.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : `<span class="muted">-</span>`;
+    };
+    const dash = (v) => (v ? esc(v) : "-");
+
+    function raisedTable(items, idLabel, textLabel) {
+      return `<table class="sheet">
+        <colgroup><col style="width:120px"><col><col style="width:100px"><col style="width:120px"></colgroup>
+        <thead><tr><th>${idLabel}</th><th>${textLabel}</th><th>제기자</th><th>제기일자</th></tr></thead>
+        <tbody>${items.length ? items.map((i) => `<tr><td class="center">${dash(i.code)}</td><td>${esc(i.text)}</td>
+          <td class="center">${dash(i.raiser)}</td><td class="center">${dash(i.date)}</td></tr>`).join("")
+          : `<tr><td class="center" colspan="4">-</td></tr>`}</tbody>
+      </table>`;
+    }
+
+    function renderDetail(m) {
+      $("content").innerHTML = `
+        <article class="doc">
+          <h2 class="doc-title">회의록</h2>
+
+          <h3>1. 회의 개요 <span class="tag">${esc(m.category)}</span></h3>
+          <table class="sheet">
+            <colgroup><col style="width:110px"><col><col style="width:110px"><col style="width:28%"></colgroup>
+            <tr><th>회의명</th><td colspan="3">${esc(m.title)}</td></tr>
+            <tr><th>일시</th><td>${esc(formatWhen(m))}</td><th>장소</th><td>${dash(m.location)}</td></tr>
+            <tr><th>참석자</th><td colspan="3">${dash(m.attendees)}</td></tr>
+            <tr><th>작성자</th><td colspan="3">${dash(m.author)}</td></tr>
+          </table>
+
+          <h3>2. 회의 안건</h3>
+          <table class="sheet">
+            <colgroup><col style="width:110px"><col></colgroup>
+            ${m.agenda.length ? m.agenda.map((a, i) => `<tr><th>안건${i + 1}</th><td>${dash(a.title)}</td></tr>`).join("")
+              : `<tr><td class="center" colspan="2">-</td></tr>`}
+          </table>
+
+          <h3>3. 주요 논의 내용</h3>
+          <table class="sheet">
+            <colgroup><col style="width:50px"><col style="width:26%"><col></colgroup>
+            ${m.agenda.length ? m.agenda.map((a, i) => `<tr><th>${i + 1}</th><td>${dash(a.title)}</td><td>${bullets(a.discussion)}</td></tr>`).join("")
+              : `<tr><td class="center" colspan="3">-</td></tr>`}
+          </table>
+
+          <h3>4. 이슈 사항</h3>
+          ${raisedTable(m.issues, "이슈ID", "이슈")}
+
+          <h3>5. 리스크 사항</h3>
+          ${raisedTable(m.risks, "리스크ID", "리스크")}
+
+          <h3>6. 결정 사항</h3>
+          <table class="sheet"><tr><td>${bullets(m.decisions)}</td></tr></table>
+
+          <h3>7. 액션 아이템 <span class="hint">상태를 바꾸면 바로 저장됩니다</span></h3>
+          <table class="sheet">
+            <colgroup><col style="width:50px"><col><col style="width:100px"><col style="width:120px"><col style="width:100px"></colgroup>
+            <thead><tr><th>No</th><th>할 일 (To Do)</th><th>담당자</th><th>기한</th><th>상태</th></tr></thead>
+            <tbody>${m.actionItems.length ? m.actionItems.map((a, i) => `
+              <tr>
+                <td class="center">${i + 1}</td>
+                <td>${esc(a.task)}</td>
+                <td class="center">${dash(a.owner)}</td>
+                <td class="center ${isOverdue(a) ? "overdue" : ""}">${dash(a.due)}</td>
+                <td class="center">
+                  <select data-status="${i}" class="tag st-${esc(a.status)}" aria-label="상태" style="border:0;cursor:pointer">
+                    ${STATUSES.map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}
+                  </select>
+                </td>
+              </tr>`).join("") : `<tr><td class="center" colspan="5">-</td></tr>`}</tbody>
+          </table>
+
+          <h3>8. 첨부</h3>
+          <table class="sheet"><tr><td class="pre">${dash(m.attachments)}</td></tr></table>
+
+          <p class="meta-line">작성 ${esc(m.createdAt)} · 수정 ${esc(m.updatedAt)}</p>
+        </article>`;
+    }
+
+    // ───── 작성 / 수정 (양식과 같은 구성) ─────
+    const DEL = `<button type="button" class="del" data-remove aria-label="이 줄 삭제" title="이 줄 삭제">✕</button>`;
+
+    const agendaRow = (a = {}) => `
+      <tr>
+        <th class="no"></th>
+        <td><textarea class="ag-title" placeholder="안건 제목" style="min-height:96px">${esc(a.title)}</textarea></td>
+        <td><textarea class="ag-discussion" placeholder="논의 내용을 한 줄에 하나씩 적으세요">${esc(a.discussion)}</textarea></td>
+        <td>${DEL}</td>
+      </tr>`;
+
+    const raisedRow = (i = {}, prefix) => `
+      <tr>
+        <td><input class="r-code" placeholder="${prefix}-00001" value="${esc(i.code)}"></td>
+        <td><input class="r-text" placeholder="내용" value="${esc(i.text)}"></td>
+        <td><input class="r-raiser" placeholder="제기자" value="${esc(i.raiser)}"></td>
+        <td><input class="r-date" type="date" value="${esc(i.date)}"></td>
+        <td>${DEL}</td>
+      </tr>`;
+
+    const actionRow = (a = {}) => `
+      <tr>
+        <td class="center no"></td>
+        <td><input class="a-task" placeholder="할 일" value="${esc(a.task)}"></td>
+        <td><input class="a-owner" placeholder="담당자" value="${esc(a.owner)}"></td>
+        <td><input class="a-due" type="date" value="${esc(a.due)}"></td>
+        <td><select class="a-status">${STATUSES.map((s) => `<option ${s === (a.status || "미착수") ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+        <td>${DEL}</td>
+      </tr>`;
+
+    const ROW_MAKERS = {
+      agendaBody: agendaRow,
+      issueBody: (i) => raisedRow(i, "IS"),
+      riskBody: (i) => raisedRow(i, "RK"),
+      actionBody: actionRow,
+    };
+
+    function renderEditor(source) {
+      const m = source || {
+        title: "", meetingDate: today(), startTime: "", endTime: "", location: "", category: "일반",
+        attendees: "", author: "", agenda: [], issues: [], risks: [], decisions: "", actionItems: [], attachments: "",
+      };
+      $("content").innerHTML = `
+        <form class="doc" id="editor" novalidate>
+          <h2 class="doc-title">회의록</h2>
+
+          <h3>1. 회의 개요 <span class="hint">빈 줄은 저장할 때 자동으로 빠집니다</span></h3>
+          <table class="sheet edit">
+            <colgroup><col style="width:110px"><col><col style="width:110px"><col style="width:28%"></colgroup>
+            <tr><th>회의명 <span class="req">*</span></th><td colspan="3"><input name="title" required value="${esc(m.title)}" placeholder="예: 녹음 파일 회의록 정리 기능 점검"></td></tr>
+            <tr>
+              <th>일시 <span class="req">*</span></th>
+              <td><div class="inline">
+                <input name="meetingDate" type="date" required value="${esc(m.meetingDate)}" aria-label="날짜">
+                <input name="startTime" type="time" value="${esc(m.startTime)}" aria-label="시작 시간"><span>~</span>
+                <input name="endTime" type="time" value="${esc(m.endTime)}" aria-label="종료 시간">
+              </div></td>
+              <th>장소</th><td><input name="location" value="${esc(m.location)}" placeholder="예: 101호"></td>
+            </tr>
+            <tr><th>참석자</th><td colspan="3"><input name="attendees" value="${esc(m.attendees)}" placeholder="쉼표로 구분 (예: 김정태, 강인호)"></td></tr>
+            <tr>
+              <th>작성자</th><td><input name="author" value="${esc(m.author)}" placeholder="작성자"></td>
+              <th>분류</th><td><input name="category" list="categoryList" value="${esc(m.category)}"></td>
+            </tr>
+          </table>
+          <datalist id="categoryList">${categories.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
+
+          <h3>2. 회의 안건 · 3. 주요 논의 내용
+            <span class="hint">안건마다 논의 내용을 함께 적으면 2·3번 표가 함께 만들어집니다</span>
+            <button class="btn ghost small" type="button" data-add="agendaBody">+ 안건 추가</button></h3>
+          <table class="sheet edit">
+            <colgroup><col style="width:70px"><col style="width:26%"><col><col style="width:40px"></colgroup>
+            <thead><tr><th>안건</th><th>안건 제목</th><th>주요 논의 내용</th><th></th></tr></thead>
+            <tbody id="agendaBody"></tbody>
+          </table>
+
+          <h3>4. 이슈 사항 <button class="btn ghost small" type="button" data-add="issueBody">+ 이슈 추가</button></h3>
+          <table class="sheet edit">
+            <colgroup><col style="width:120px"><col><col style="width:100px"><col style="width:140px"><col style="width:40px"></colgroup>
+            <thead><tr><th>이슈ID</th><th>이슈</th><th>제기자</th><th>제기일자</th><th></th></tr></thead>
+            <tbody id="issueBody"></tbody>
+          </table>
+
+          <h3>5. 리스크 사항 <button class="btn ghost small" type="button" data-add="riskBody">+ 리스크 추가</button></h3>
+          <table class="sheet edit">
+            <colgroup><col style="width:120px"><col><col style="width:100px"><col style="width:140px"><col style="width:40px"></colgroup>
+            <thead><tr><th>리스크ID</th><th>리스크</th><th>제기자</th><th>제기일자</th><th></th></tr></thead>
+            <tbody id="riskBody"></tbody>
+          </table>
+
+          <h3>6. 결정 사항 <span class="hint">한 줄에 하나씩</span></h3>
+          <table class="sheet edit"><tr><td><textarea name="decisions" style="min-height:130px">${esc(m.decisions)}</textarea></td></tr></table>
+
+          <h3>7. 액션 아이템 <button class="btn ghost small" type="button" data-add="actionBody">+ 액션 추가</button></h3>
+          <table class="sheet edit">
+            <colgroup><col style="width:50px"><col><col style="width:100px"><col style="width:140px"><col style="width:96px"><col style="width:40px"></colgroup>
+            <thead><tr><th>No</th><th>할 일 (To Do)</th><th>담당자</th><th>기한</th><th>상태</th><th></th></tr></thead>
+            <tbody id="actionBody"></tbody>
+          </table>
+
+          <h3>8. 첨부</h3>
+          <table class="sheet edit"><tr><td><textarea name="attachments" style="min-height:60px" placeholder="파일명이나 링크">${esc(m.attachments)}</textarea></td></tr></table>
+        </form>`;
+
+      // 기존 내용으로 표를 채우고, 비어 있으면 입력할 빈 줄을 하나 둡니다.
+      const fill = (bodyId, items) => (items.length ? items : [{}]).forEach((item) => addRow(bodyId, item));
+      fill("agendaBody", m.agenda);
+      fill("issueBody", m.issues);
+      fill("riskBody", m.risks);
+      fill("actionBody", m.actionItems);
+      dirty = false;
+
+      const form = $("editor");
+      form.addEventListener("input", () => (dirty = true));
+      form.addEventListener("click", (event) => {
+        const add = event.target.closest("[data-add]");
+        if (add) { addRow(add.dataset.add, {}, true); return; }
+        const remove = event.target.closest("[data-remove]");
+        if (remove) {
+          const body = remove.closest("tbody");
+          remove.closest("tr").remove();
+          if (!body.children.length) addRow(body.id); // 표가 텅 비지 않게 빈 줄을 남깁니다.
+          renumber();
+          dirty = true;
+        }
+      });
+      form.onsubmit = (event) => { event.preventDefault(); save(); };
+      form.title.focus();
+    }
+
+    function addRow(bodyId, item = {}, focus = false) {
+      const body = $(bodyId);
+      body.insertAdjacentHTML("beforeend", ROW_MAKERS[bodyId](item));
+      renumber();
+      if (focus) body.lastElementChild.querySelector("input, textarea").focus();
+    }
+
+    // 안건1, 안건2… / 1, 2… 번호를 다시 매깁니다.
+    function renumber() {
+      $("agendaBody")?.querySelectorAll(".no").forEach((cell, i) => (cell.textContent = `안건${i + 1}`));
+      $("actionBody")?.querySelectorAll(".no").forEach((cell, i) => (cell.textContent = i + 1));
+    }
+
+    function collectForm() {
+      const form = $("editor");
+      const data = Object.fromEntries(new FormData(form));
+      const rows = (bodyId) => [...$(bodyId).querySelectorAll("tr")];
+      const val = (row, cls) => row.querySelector(cls).value;
+      data.agenda = rows("agendaBody").map((r) => ({ title: val(r, ".ag-title"), discussion: val(r, ".ag-discussion") }));
+      const raised = (r) => ({ code: val(r, ".r-code"), text: val(r, ".r-text"), raiser: val(r, ".r-raiser"), date: val(r, ".r-date") });
+      data.issues = rows("issueBody").map(raised);
+      data.risks = rows("riskBody").map(raised);
+      data.actionItems = rows("actionBody").map((r) => ({
+        task: val(r, ".a-task"), owner: val(r, ".a-owner"), due: val(r, ".a-due"), status: val(r, ".a-status"),
+      }));
+      return data;
+    }
+
+    async function save() {
+      const form = $("editor");
+      const data = collectForm();
+      if (!data.title.trim()) { form.title.focus(); return toast("회의명을 입력하세요."); }
+      if (!data.meetingDate) { form.meetingDate.focus(); return toast("날짜를 입력하세요."); }
+
+      try {
+        meeting = meeting
+          ? await api(`/api/meetings/${meeting.id}`, { method: "PUT", body: JSON.stringify(data) })
+          : await api("/api/meetings", { method: "POST", body: JSON.stringify(data) });
+        history.replaceState(null, "", `/meetings/form?id=${meeting.id}`); // 새로 고쳐도 이 회의록이 열리게
+        mode = "view";
+        dirty = false;
+        render();
+        notify("saved");
+        toast("저장했습니다.");
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    // 보기 화면에서 액션 아이템 상태를 바꾸면 바로 저장합니다.
+    async function changeStatus(index, status) {
+      const updated = { ...meeting, actionItems: meeting.actionItems.map((a, i) => (i === index ? { ...a, status } : a)) };
+      try {
+        meeting = await api(`/api/meetings/${meeting.id}`, { method: "PUT", body: JSON.stringify(updated) });
+        renderDetail(meeting);
+        notify("saved");
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    async function remove() {
+      if (!confirm(`‘${meeting.title}’ 회의록을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
+      try {
+        await api(`/api/meetings/${meeting.id}`, { method: "DELETE" });
+        if (embedded) notify("deleted");
+        else location.href = "/meetings";
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    // 회의록을 양식 순서대로 마크다운 텍스트로 만듭니다 (복사·파일 저장에 사용).
+    function toMarkdown(m) {
+      const d = (v) => v || "-";
+      const out = ["# 회의록", "", "## 1. 회의 개요",
+        "| 항목 | 내용 |", "|---|---|",
+        `| 회의명 | ${m.title} |`, `| 일시 | ${formatWhen(m)} |`, `| 장소 | ${d(m.location)} |`,
+        `| 참석자 | ${d(m.attendees)} |`, `| 작성자 | ${d(m.author)} |`, "",
+        "## 2. 회의 안건"];
+      m.agenda.forEach((a, i) => out.push(`- 안건${i + 1}: ${d(a.title)}`));
+      if (!m.agenda.length) out.push("-");
+      out.push("", "## 3. 주요 논의 내용");
+      m.agenda.forEach((a, i) => {
+        out.push(`### ${i + 1}. ${d(a.title)}`);
+        lines(a.discussion).forEach((l) => out.push(`- ${l}`));
+        out.push("");
+      });
+      const raised = (title, idLabel, textLabel, items) => {
+        out.push(`## ${title}`, `| ${idLabel} | ${textLabel} | 제기자 | 제기일자 |`, "|---|---|---|---|");
+        (items.length ? items : [{}]).forEach((i) => out.push(`| ${d(i.code)} | ${d(i.text)} | ${d(i.raiser)} | ${d(i.date)} |`));
+        out.push("");
+      };
+      raised("4. 이슈 사항", "이슈ID", "이슈", m.issues);
+      raised("5. 리스크 사항", "리스크ID", "리스크", m.risks);
+      out.push("## 6. 결정 사항");
+      (lines(m.decisions).length ? lines(m.decisions) : ["-"]).forEach((l) => out.push(`- ${l}`));
+      out.push("", "## 7. 액션 아이템", "| No | 할 일 (To Do) | 담당자 | 기한 | 상태 |", "|---|---|---|---|---|");
+      m.actionItems.forEach((a, i) => out.push(`| ${i + 1} | ${a.task} | ${d(a.owner)} | ${d(a.due)} | ${a.status} |`));
+      out.push("", "## 8. 첨부", d(m.attachments));
+      return out.join("\n");
+    }
+
+    // ───── 버튼 연결 ─────
+    $("barActions").addEventListener("click", async (event) => {
+      const act = event.target.closest("[data-act]")?.dataset.act;
+      if (!act) return;
+      if (act === "save") save();
+      if (act === "cancel") {
+        if (dirty && !confirm("고친 내용을 버리고 취소할까요?")) return;
+        dirty = false;
+        if (meeting) { mode = "view"; render(); } else requestClose();
+      }
+      if (act === "edit") { mode = "edit"; render(); }
+      if (act === "delete") remove();
+      if (act === "print") window.print();
+      if (act === "copy") {
+        await navigator.clipboard.writeText(toMarkdown(meeting));
+        toast("클립보드에 복사했습니다.");
+      }
+      if (act === "download") {
+        const blob = new Blob([toMarkdown(meeting)], { type: "text/markdown;charset=utf-8" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `회의록(${meeting.title.replace(/[\\/:*?"<>|]/g, "_")})_${meeting.meetingDate}.md`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+      }
+    });
+
+    $("content").addEventListener("change", (event) => {
+      if (event.target.matches("[data-status]")) changeStatus(Number(event.target.dataset.status), event.target.value);
+    });
+
+    start();
+  </script>
+</body>
+</html>

@@ -187,8 +187,23 @@ const MEETING_COLUMNS = ["Title", "MeetingDate", "StartTime", "EndTime", "Locati
 const meetingValues = (m) => [m.title, m.meetingDate, m.startTime, m.endTime, m.location, m.category, m.attendees, m.author,
   m.agenda, m.issues, m.risks, m.decisions, m.actionItems, m.attachments];
 
+// 회의록 관리(목록) 화면
 app.get("/meetings", (request, response) => {
   response.sendFile(path.join(__dirname, "meetings.html"));
+});
+
+// 회의록 작성·보기 화면 (관리 화면에서 팝업으로 열고, 단독으로도 열 수 있습니다)
+//   /meetings/form          → 새 회의록 작성
+//   /meetings/form?id=3     → 3번 회의록 보기 (mode=edit 이면 바로 수정)
+app.get("/meetings/form", (request, response) => {
+  response.sendFile(path.join(__dirname, "meeting-form.html"));
+});
+
+// 회의록 한 건 조회
+app.get("/api/meetings/:id", (request, response) => {
+  const row = meetingsDb.prepare("SELECT * FROM Meeting WHERE MeetingId = ?").get(Number(request.params.id));
+  if (!row) return response.status(404).json({ error: "회의록을 찾을 수 없습니다." });
+  response.json(toMeeting(row));
 });
 
 // 목록 조회 (최근 회의가 위로)

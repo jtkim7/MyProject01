@@ -1,0 +1,692 @@
+<!doctype html>
+<!-- 회의록 관리2의 문서형 작성 화면입니다. (Notion 같은 문서 편집기 방식) -->
+<!-- 제목과 속성(일시·장소·태그·참석자) 아래에 안건·결정 사항·액션 아이템을 블록처럼 적고, 고치는 즉시 자동 저장됩니다. -->
+<!-- 주소: /meetings2/note (새 작성, ?date=YYYY-MM-DD 로 날짜 지정), /meetings2/note?id=번호 (열기) -->
+<!-- 관리2 화면의 옆 패널(iframe) 안에서 열리면 저장·삭제·닫기를 postMessage 로 알려 줍니다. -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>회의록</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      color: #1f2233;
+      background: #fff;
+      --brand: #6558d9;
+      --brand-soft: #f1efff;
+      --line: #ececf2;
+      --muted: #8a8ea3;
+      --text-2: #4b4f63;
+      --hover: #f6f6f9;
+      --danger: #d64545;
+      --ok: #2f9e5b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    input, textarea, select { border: 0; outline: 0; background: transparent; }
+    ::placeholder { color: #b5b8c8; }
+
+    /* ───── 위쪽 막대: 경로, 저장 상태, 메뉴 ───── */
+    .top {
+      position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+      padding: 10px 18px; background: #ffffffee; backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+    }
+    .crumb { font-size: .85rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .crumb b { color: var(--text-2); font-weight: 600; }
+    .save-state { font-size: .78rem; color: var(--muted); margin-left: auto; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+    .save-state .dot { width: 7px; height: 7px; border-radius: 50%; background: #c9ccda; }
+    .save-state.saved .dot { background: var(--ok); }
+    .save-state.saving .dot { background: #e2a33b; animation: pulse 1s infinite; }
+    .save-state.error { color: var(--danger); }
+    .save-state.error .dot { background: var(--danger); }
+    @keyframes pulse { 50% { opacity: .3; } }
+    .icon-btn {
+      border: 0; background: none; cursor: pointer; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 8px;
+      color: var(--text-2); font-size: .85rem; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      text-decoration: none;
+    }
+    .icon-btn:hover { background: var(--hover); color: #1f2233; }
+    .icon-btn.danger:hover { background: #fdeeee; color: var(--danger); }
+    .menu { position: relative; }
+    .menu-list {
+      position: absolute; right: 0; top: 38px; min-width: 190px; padding: 6px; background: #fff; border: 1px solid var(--line);
+      border-radius: 12px; box-shadow: 0 12px 32px #1f22331f; display: none;
+    }
+    .menu.open .menu-list { display: grid; }
+    .menu-list button, .menu-list a { justify-content: flex-start; width: 100%; height: 34px; }
+
+    /* ───── 문서 본문 ───── */
+    .page { max-width: 760px; margin: 0 auto; padding: 34px 40px 120px; }
+    .templates { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; align-items: center; }
+    .templates span { font-size: .8rem; color: var(--muted); margin-right: 4px; }
+    .templates button {
+      border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 5px 12px; cursor: pointer; font-size: .82rem; color: var(--text-2);
+    }
+    .templates button:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+
+    .title-input { width: 100%; font-size: 2.1rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; padding: 0; resize: none; overflow: hidden; }
+
+    /* 속성 목록 (일시·장소·태그·참석자·작성자) */
+    .props { margin: 16px 0 8px; display: grid; gap: 2px; }
+    .prop { display: grid; grid-template-columns: 120px 1fr; align-items: center; min-height: 36px; border-radius: 8px; }
+    .prop:hover { background: var(--hover); }
+    .prop > label { color: var(--muted); font-size: .88rem; padding: 0 8px; display: flex; gap: 8px; align-items: center; }
+    .prop > div { padding: 2px 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+    .prop input { padding: 6px 4px; font-size: .92rem; min-width: 0; }
+    .prop input[type=date], .prop input[type=time] { width: auto; }
+    .prop .grow { flex: 1; }
+    .prop .sep { color: var(--muted); }
+
+    /* 참석자 칩 */
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 2px; border-radius: 99px;
+      background: #f1f2f7; font-size: .85rem;
+    }
+    .chip button { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; font-size: .9rem; line-height: 1; }
+    .chip button:hover { color: var(--danger); }
+    .avatar {
+      width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center;
+      color: #fff; font-size: .7rem; font-weight: 700; flex: 0 0 auto;
+    }
+    .tag-chip { padding: 3px 10px; border-radius: 6px; font-size: .82rem; font-weight: 600; background: var(--brand-soft); color: var(--brand); }
+
+    hr.divider { border: 0; border-top: 1px solid var(--line); margin: 18px 0 8px; }
+
+    /* 섹션 머리 */
+    .section { margin-top: 26px; }
+    .section-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .section-head h2 { margin: 0; font-size: 1.15rem; font-weight: 750; }
+    .section-head .count { color: var(--muted); font-size: .85rem; }
+    .section-head .add { margin-left: auto; opacity: .7; }
+    .section-head .add:hover { opacity: 1; }
+
+    /* 안건 블록 */
+    .agenda { position: relative; padding: 10px 12px 8px 44px; border-radius: 10px; margin-bottom: 4px; }
+    .agenda:hover, .agenda:focus-within { background: #fafafc; }
+    .agenda .num {
+      position: absolute; left: 12px; top: 13px; width: 22px; height: 22px; border-radius: 6px; background: var(--brand-soft);
+      color: var(--brand); font-size: .78rem; font-weight: 800; display: grid; place-items: center;
+    }
+    .agenda .ag-title { width: 100%; font-weight: 700; font-size: 1.02rem; padding: 2px 0; }
+    .agenda textarea { width: 100%; resize: none; overflow: hidden; line-height: 1.7; font-size: .95rem; color: var(--text-2); padding: 2px 0; min-height: 28px; }
+    .row-del {
+      position: absolute; right: 6px; top: 8px; opacity: 0; border: 0; background: none; cursor: pointer; color: var(--muted);
+      width: 28px; height: 28px; border-radius: 6px;
+    }
+    .agenda:hover .row-del, .agenda:focus-within .row-del, .line:hover .row-del, .line:focus-within .row-del { opacity: 1; }
+    .row-del:hover { background: #fdeeee; color: var(--danger); }
+
+    /* 결정 사항·이슈·리스크 같은 한 줄 항목 */
+    .line { position: relative; display: flex; align-items: center; gap: 10px; padding: 4px 36px 4px 8px; border-radius: 8px; min-height: 36px; }
+    .line:hover, .line:focus-within { background: #fafafc; }
+    .line .row-del { top: 4px; }
+    .line .bullet { color: var(--brand); flex: 0 0 auto; width: 18px; text-align: center; }
+    .line input.text { flex: 1; min-width: 0; padding: 5px 0; font-size: .95rem; }
+    .line input.small { width: 92px; font-size: .82rem; color: var(--text-2); padding: 4px 6px; border-radius: 6px; }
+    .line input.small:hover, .line input.small:focus { background: #f1f2f7; }
+    .line input.date { width: 128px; }
+
+    /* 액션 아이템 */
+    .todo input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--ok); cursor: pointer; flex: 0 0 auto; }
+    .todo.done input.text { text-decoration: line-through; color: var(--muted); }
+    .todo .owner { width: 110px; }
+    .todo .status {
+      font-size: .75rem; font-weight: 700; border-radius: 99px; padding: 3px 6px; cursor: pointer; flex: 0 0 auto;
+    }
+    .todo .due.late { color: var(--danger); font-weight: 700; }
+    .st-미착수 { background: #eef0f5; color: #555a70; }
+    .st-진행중 { background: #e3efff; color: #1d5fc4; }
+    .st-완료   { background: #e2f5e8; color: #1f7a3d; }
+    .st-지연   { background: #fde8e8; color: #c03434; }
+    .st-보류   { background: #fff4e0; color: #a5650b; }
+
+    .add-line {
+      display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; cursor: pointer;
+      padding: 6px 8px; border-radius: 8px; color: var(--muted); font-size: .9rem; text-align: left;
+    }
+    .add-line:hover { background: var(--hover); color: var(--text-2); }
+
+    details.more { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 12px; }
+    details.more summary { cursor: pointer; font-weight: 700; color: var(--text-2); list-style: none; display: flex; gap: 8px; align-items: center; }
+    details.more summary::before { content: "▸"; color: var(--muted); transition: .15s; }
+    details.more[open] summary::before { transform: rotate(90deg); }
+    details.more h3 { font-size: .9rem; color: var(--muted); margin: 16px 0 4px 8px; font-weight: 600; }
+    .memo { width: 100%; resize: none; overflow: hidden; min-height: 60px; line-height: 1.7; padding: 8px; border-radius: 8px; font-size: .95rem; }
+    .memo:hover, .memo:focus { background: #fafafc; }
+    .meta { margin-top: 36px; color: var(--muted); font-size: .78rem; }
+
+    .empty { color: var(--muted); text-align: center; padding: 80px 16px; }
+    .toast {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(16px); z-index: 20;
+      background: #1f2233; color: #fff; padding: 9px 16px; border-radius: 10px; opacity: 0; transition: .2s; pointer-events: none; font-size: .9rem;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    :focus-visible { outline: 2px solid #aaa2ff; outline-offset: 2px; border-radius: 4px; }
+
+    @media (max-width: 640px) {
+      .page { padding: 22px 16px 100px; }
+      .prop { grid-template-columns: 92px 1fr; }
+      .title-input { font-size: 1.6rem; }
+      .todo { flex-wrap: wrap; }
+      .todo input.text { flex-basis: calc(100% - 40px); }
+    }
+    @media print {
+      .top, .templates, .add-line, .section-head .add, .row-del { display: none !important; }
+      details.more { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <span class="crumb">회의록 / <b id="crumbTitle">새 회의록</b></span>
+    <span class="save-state" id="saveState"><span class="dot"></span><span id="saveText">작성 전</span></span>
+    <div class="menu" id="menu">
+      <button class="icon-btn" type="button" id="menuBtn" aria-haspopup="true" aria-expanded="false" title="더 보기">•••</button>
+      <div class="menu-list" role="menu">
+        <button class="icon-btn" type="button" data-act="copy" role="menuitem">📋 마크다운으로 복사</button>
+        <button class="icon-btn" type="button" data-act="print" role="menuitem">🖨️ 인쇄</button>
+        <a class="icon-btn" id="fullLink" href="/meetings2/note" target="_blank" role="menuitem">↗ 새 탭에서 열기</a>
+        <button class="icon-btn danger" type="button" data-act="delete" role="menuitem">🗑️ 삭제</button>
+      </div>
+    </div>
+    <button class="icon-btn" type="button" id="closeBtn" title="닫기 (Esc)" aria-label="닫기" style="font-size:1.1rem">✕</button>
+  </div>
+
+  <main class="page" id="page"><div class="empty">불러오는 중…</div></main>
+  <div class="toast" id="toast" role="status"></div>
+
+  <datalist id="peopleList"></datalist>
+  <datalist id="tagList"></datalist>
+
+  <script>
+    const STATUSES = ["미착수", "진행중", "완료", "지연", "보류"];
+    const DEFAULT_TAGS = ["일반", "주간회의", "프로젝트", "고객미팅", "1:1"];
+    // 새 회의록을 시작할 때 고를 수 있는 템플릿 (태그와 기본 안건)
+    const TEMPLATES = {
+      "📝 빈 회의록": { category: "일반", agenda: [] },
+      "📅 주간 회의": { category: "주간회의", agenda: ["지난주 진행 상황", "이번 주 계획", "이슈 및 지원 요청"] },
+      "🚀 프로젝트 점검": { category: "프로젝트", agenda: ["일정 점검", "주요 이슈", "리스크 및 대응", "다음 단계"] },
+      "🤝 고객 미팅": { category: "고객미팅", agenda: ["요구사항 확인", "제안 내용 공유", "후속 일정"] },
+      "💬 1:1 미팅": { category: "1:1", agenda: ["근황 공유", "업무 고민", "피드백", "성장 목표"] },
+    };
+
+    const params = new URLSearchParams(location.search);
+    const embedded = window.parent !== window; // 관리2 화면의 옆 패널 안에서 열렸는지
+    let meeting = null;   // 저장된 회의록 (아직 저장 전이면 null)
+    let attendees = [];   // 참석자 이름 목록 (칩으로 표시)
+    let saveTimer = null; // 자동 저장 대기 타이머
+    let saving = false;   // 지금 서버에 저장 중인지
+    let again = false;    // 저장하는 동안 또 고쳤는지
+    let dirty = false;    // 저장하지 않은 변경이 있는지
+
+    const $ = (id) => document.getElementById(id);
+    const today = () => new Date().toLocaleDateString("sv-SE");
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    const lines = (t) => String(t || "").split("\n").map((s) => s.trim()).filter(Boolean);
+    function toast(message) {
+      const el = $("toast");
+      el.textContent = message;
+      el.classList.add("show");
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+    // 이름으로 항상 같은 색의 동그란 아바타를 만듭니다.
+    function avatar(name) {
+      const colors = ["#6558d9", "#e0703a", "#2f9e5b", "#1d78c4", "#c2417d", "#8a6d1f", "#3c8c8c", "#7a4fc4"];
+      const index = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % colors.length;
+      return `<span class="avatar" style="background:${colors[index]}">${esc(name.slice(0, 1))}</span>`;
+    }
+
+    // ───── 관리2 화면(부모 창)과 주고받기 ─────
+    function notify(type) {
+      if (embedded) window.parent.postMessage({ source: "meeting-note", type, id: meeting?.id ?? null }, location.origin);
+    }
+    async function requestClose() {
+      while (saving) await new Promise((resolve) => setTimeout(resolve, 50)); // 저장 중이면 끝날 때까지 기다립니다.
+      if (saveTimer || dirty) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        if (!$("title").value.trim()) {
+          if (hasContent() && !confirm("제목이 없어 저장되지 않았습니다. 그래도 닫을까요?")) return;
+        } else {
+          await save();
+          if (dirty) return; // 저장 실패하면 닫지 않습니다.
+        }
+      }
+      if (embedded) notify("close");
+      else location.href = "/meetings2";
+    }
+    window.addEventListener("message", (event) => {
+      if (event.origin === location.origin && event.data?.type === "requestClose") requestClose();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { if ($("menu").classList.contains("open")) closeMenu(); else requestClose(); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); clearTimeout(saveTimer); save(); }
+    });
+    $("closeBtn").onclick = requestClose;
+
+    // ───── 서버 통신 ─────
+    async function api(url, options = {}) {
+      const response = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `요청 실패 (${response.status})`);
+      }
+      return response.status === 204 ? null : response.json();
+    }
+
+    async function start() {
+      // 자동완성용: 지금까지 나온 참석자 이름과 태그를 모읍니다.
+      api("/api/meetings").then((all) => {
+        const people = new Set(all.flatMap((m) => m.attendees.split(",").map((s) => s.trim()).filter(Boolean)));
+        $("peopleList").innerHTML = [...people].map((p) => `<option value="${esc(p)}">`).join("");
+        const tags = new Set([...DEFAULT_TAGS, ...all.map((m) => m.category).filter(Boolean)]);
+        $("tagList").innerHTML = [...tags].map((t) => `<option value="${esc(t)}">`).join("");
+      }).catch(() => {});
+
+      if (params.get("id")) {
+        try {
+          meeting = await api(`/api/meetings/${Number(params.get("id"))}`);
+        } catch (error) {
+          $("page").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+          return;
+        }
+      }
+      render(meeting || {
+        title: "", meetingDate: params.get("date") || today(), startTime: "", endTime: "", location: "", category: "일반",
+        attendees: "", author: "", agenda: [], issues: [], risks: [], decisions: "", actionItems: [], attachments: "",
+      });
+      setSaveState(meeting ? "saved" : "idle");
+      if (!meeting) $("title").focus();
+    }
+
+    // ───── 화면 그리기 ─────
+    function render(m) {
+      attendees = m.attendees.split(",").map((s) => s.trim()).filter(Boolean);
+      const hasMore = m.issues.length || m.risks.length || m.attachments;
+      $("page").innerHTML = `
+        ${meeting ? "" : `<div class="templates" id="templates"><span>템플릿</span>
+          ${Object.keys(TEMPLATES).map((name) => `<button type="button" data-template="${esc(name)}">${esc(name)}</button>`).join("")}</div>`}
+
+        <textarea class="title-input" id="title" rows="1" placeholder="회의 제목">${esc(m.title)}</textarea>
+
+        <div class="props">
+          <div class="prop"><label>📅 일시</label><div>
+            <input type="date" id="meetingDate" value="${esc(m.meetingDate)}" aria-label="날짜">
+            <input type="time" id="startTime" value="${esc(m.startTime)}" aria-label="시작 시간"><span class="sep">→</span>
+            <input type="time" id="endTime" value="${esc(m.endTime)}" aria-label="종료 시간">
+          </div></div>
+          <div class="prop"><label>📍 장소</label><div><input class="grow" id="location" value="${esc(m.location)}" placeholder="비어 있음"></div></div>
+          <div class="prop"><label>🏷️ 태그</label><div><input class="grow" id="category" list="tagList" value="${esc(m.category)}" placeholder="비어 있음"></div></div>
+          <div class="prop"><label>👥 참석자</label><div id="people">
+            <input class="grow" id="personInput" list="peopleList" placeholder="이름 입력 후 Enter" aria-label="참석자 추가">
+          </div></div>
+          <div class="prop"><label>✍️ 작성자</label><div><input class="grow" id="author" list="peopleList" value="${esc(m.author)}" placeholder="비어 있음"></div></div>
+        </div>
+        <hr class="divider">
+
+        <section class="section">
+          <div class="section-head"><h2>안건 및 논의</h2><span class="count" id="agendaCount"></span>
+            <button class="icon-btn add" type="button" data-add="agenda">+ 안건</button></div>
+          <div id="agendaList"></div>
+          <button class="add-line" type="button" data-add="agenda">＋ 안건 추가</button>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2>결정 사항</h2><span class="count" id="decisionCount"></span></div>
+          <div id="decisionList"></div>
+          <button class="add-line" type="button" data-add="decision">＋ 결정 사항 추가</button>
+        </section>
+
+        <section class="section">
+          <div class="section-head"><h2>액션 아이템</h2><span class="count" id="todoCount"></span></div>
+          <div id="todoList"></div>
+          <button class="add-line" type="button" data-add="todo">＋ 할 일 추가</button>
+        </section>
+
+        <details class="more" ${hasMore ? "open" : ""}>
+          <summary>이슈 · 리스크 · 첨부 <span class="count" id="moreCount" style="color:var(--muted);font-weight:400;font-size:.85rem"></span></summary>
+          <h3>이슈</h3><div id="issueList"></div>
+          <button class="add-line" type="button" data-add="issue">＋ 이슈 추가</button>
+          <h3>리스크</h3><div id="riskList"></div>
+          <button class="add-line" type="button" data-add="risk">＋ 리스크 추가</button>
+          <h3>첨부 · 메모</h3>
+          <textarea class="memo" id="attachments" placeholder="파일명, 링크, 메모">${esc(m.attachments)}</textarea>
+        </details>
+
+        <p class="meta" id="meta"></p>`;
+
+      renderPeople();
+      m.agenda.forEach((a) => addAgenda(a));
+      lines(m.decisions).forEach((d) => addDecision(d));
+      m.actionItems.forEach((a) => addTodo(a));
+      m.issues.forEach((i) => addRaised("issueList", i));
+      m.risks.forEach((r) => addRaised("riskList", r));
+      document.querySelectorAll("textarea").forEach(autoGrow);
+      updateCounts();
+      updateHeader();
+    }
+
+    function updateHeader() {
+      const title = $("title")?.value.trim();
+      $("crumbTitle").textContent = title || "새 회의록";
+      document.title = title ? `${title} - 회의록` : "새 회의록";
+      $("fullLink").href = meeting ? `/meetings2/note?id=${meeting.id}` : "/meetings2/note";
+      if (meeting && $("meta")) $("meta").textContent = `만든 날 ${meeting.createdAt} · 마지막 수정 ${meeting.updatedAt}`;
+    }
+
+    function updateCounts() {
+      const todos = [...document.querySelectorAll("#todoList .todo")];
+      const done = todos.filter((t) => t.querySelector("input[type=checkbox]").checked).length;
+      $("agendaCount").textContent = document.querySelectorAll("#agendaList .agenda").length || "";
+      $("decisionCount").textContent = document.querySelectorAll("#decisionList .line").length || "";
+      $("todoCount").textContent = todos.length ? `${done}/${todos.length} 완료` : "";
+      const more = document.querySelectorAll("#issueList .line, #riskList .line").length;
+      $("moreCount").textContent = more ? `${more}건` : "";
+      document.querySelectorAll("#agendaList .num").forEach((n, i) => (n.textContent = i + 1));
+    }
+
+    // 글이 길어지면 입력칸 높이를 자동으로 늘립니다.
+    function autoGrow(textarea) {
+      textarea.style.height = "auto";
+      textarea.style.height = textarea.scrollHeight + "px";
+    }
+
+    // ───── 참석자 칩 ─────
+    function renderPeople() {
+      const box = $("people");
+      box.querySelectorAll(".chip").forEach((c) => c.remove());
+      attendees.forEach((name, i) => {
+        box.querySelector("#personInput").insertAdjacentHTML("beforebegin",
+          `<span class="chip">${avatar(name)}${esc(name)}<button type="button" data-remove-person="${i}" aria-label="${esc(name)} 빼기">×</button></span>`);
+      });
+    }
+    function addPeople(text) {
+      const names = text.split(",").map((s) => s.trim()).filter((s) => s && !attendees.includes(s));
+      if (!names.length) return;
+      attendees.push(...names);
+      renderPeople();
+      changed();
+    }
+
+    // ───── 블록 만들기 ─────
+    const DEL_BTN = `<button type="button" class="row-del" data-del aria-label="삭제" title="삭제">✕</button>`;
+
+    function addAgenda(a = {}, focus = false) {
+      $("agendaList").insertAdjacentHTML("beforeend", `
+        <div class="agenda">
+          <span class="num"></span>
+          <input class="ag-title" placeholder="안건 제목" value="${esc(a.title)}">
+          <textarea class="ag-discussion" rows="1" placeholder="논의 내용을 적어 주세요 (한 줄에 하나씩)">${esc(a.discussion)}</textarea>
+          ${DEL_BTN}
+        </div>`);
+      const block = $("agendaList").lastElementChild;
+      autoGrow(block.querySelector("textarea"));
+      if (focus) block.querySelector(".ag-title").focus();
+    }
+
+    function addDecision(text = "", focus = false, after = null) {
+      const html = `<div class="line decision"><span class="bullet">✔</span>
+        <input class="text" placeholder="결정된 내용" value="${esc(text)}">${DEL_BTN}</div>`;
+      if (after) after.insertAdjacentHTML("afterend", html);
+      else $("decisionList").insertAdjacentHTML("beforeend", html);
+      const row = after ? after.nextElementSibling : $("decisionList").lastElementChild;
+      if (focus) row.querySelector("input").focus();
+    }
+
+    function addTodo(a = {}, focus = false, after = null) {
+      const status = a.status || "미착수";
+      const late = status !== "완료" && status !== "보류" && a.due && a.due < today();
+      const html = `<div class="line todo ${status === "완료" ? "done" : ""}">
+        <input type="checkbox" ${status === "완료" ? "checked" : ""} aria-label="완료">
+        <input class="text" placeholder="할 일" value="${esc(a.task)}">
+        <input class="small owner" list="peopleList" placeholder="@담당자" value="${esc(a.owner)}">
+        <input class="small date due ${late ? "late" : ""}" type="date" value="${esc(a.due)}" aria-label="기한">
+        <select class="status st-${status}" aria-label="상태">${STATUSES.map((s) => `<option ${s === status ? "selected" : ""}>${s}</option>`).join("")}</select>
+        ${DEL_BTN}</div>`;
+      if (after) after.insertAdjacentHTML("afterend", html);
+      else $("todoList").insertAdjacentHTML("beforeend", html);
+      const row = after ? after.nextElementSibling : $("todoList").lastElementChild;
+      if (focus) row.querySelector(".text").focus();
+    }
+
+    function addRaised(listId, item = {}, focus = false) {
+      $(listId).insertAdjacentHTML("beforeend", `<div class="line raised" data-code="${esc(item.code)}">
+        <span class="bullet">${listId === "issueList" ? "⚠" : "⛑"}</span>
+        <input class="text" placeholder="${listId === "issueList" ? "이슈 내용" : "리스크 내용"}" value="${esc(item.text)}">
+        <input class="small raiser" list="peopleList" placeholder="제기자" value="${esc(item.raiser)}">
+        <input class="small date" type="date" value="${esc(item.date)}" aria-label="제기일자">
+        ${DEL_BTN}</div>`);
+      if (focus) $(listId).lastElementChild.querySelector(".text").focus();
+    }
+
+    // ───── 입력 이벤트 ─────
+    const page = $("page");
+
+    page.addEventListener("input", (event) => {
+      const t = event.target;
+      if (t.tagName === "TEXTAREA") autoGrow(t);
+      if (t.id === "personInput") return; // 참석자는 Enter 로 추가할 때만 반영
+      if (t.id === "title") { updateHeader(); $("templates")?.remove(); }
+      changed();
+    });
+
+    page.addEventListener("change", (event) => {
+      const t = event.target;
+      const todo = t.closest(".todo");
+      if (todo && t.type === "checkbox") {
+        const select = todo.querySelector(".status");
+        select.value = t.checked ? "완료" : "미착수";
+        syncTodo(todo);
+      } else if (todo && t.classList.contains("status")) {
+        todo.querySelector("input[type=checkbox]").checked = t.value === "완료";
+        syncTodo(todo);
+      } else if (todo && t.classList.contains("due")) {
+        syncTodo(todo);
+      }
+      if (t.id === "personInput" && t.value.includes(",")) { addPeople(t.value); t.value = ""; }
+      changed();
+    });
+
+    function syncTodo(todo) {
+      const status = todo.querySelector(".status").value;
+      const due = todo.querySelector(".due").value;
+      todo.classList.toggle("done", status === "완료");
+      todo.querySelector(".status").className = `status st-${status}`;
+      todo.querySelector(".due").classList.toggle("late", status !== "완료" && status !== "보류" && !!due && due < today());
+      updateCounts();
+    }
+
+    // Enter 로 다음 줄 만들기, 빈 줄에서 Backspace 로 지우기 (문서 편집기처럼)
+    page.addEventListener("keydown", (event) => {
+      const t = event.target;
+      if (t.id === "personInput") {
+        if ((event.key === "Enter" || event.key === ",") && t.value.trim()) { event.preventDefault(); addPeople(t.value); t.value = ""; }
+        else if (event.key === "Backspace" && !t.value && attendees.length) { attendees.pop(); renderPeople(); changed(); }
+        return;
+      }
+      if (t.id === "title" && event.key === "Enter") { event.preventDefault(); $("location").focus(); return; }
+      if (t.classList.contains("ag-title") && event.key === "Enter") {
+        event.preventDefault(); t.parentElement.querySelector("textarea").focus(); return;
+      }
+      const row = t.closest(".decision, .todo");
+      if (!row || !t.classList.contains("text") || event.isComposing) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (row.classList.contains("todo")) addTodo({}, true, row); else addDecision("", true, row);
+        updateCounts(); changed();
+      } else if (event.key === "Backspace" && !t.value) {
+        event.preventDefault();
+        const prev = row.previousElementSibling;
+        row.remove();
+        prev?.querySelector(".text")?.focus();
+        updateCounts(); changed();
+      }
+    });
+
+    page.addEventListener("click", (event) => {
+      const t = event.target;
+      const template = t.closest("[data-template]");
+      if (template) { applyTemplate(template.dataset.template); return; }
+      const add = t.closest("[data-add]")?.dataset.add;
+      if (add === "agenda") addAgenda({}, true);
+      if (add === "decision") addDecision("", true);
+      if (add === "todo") addTodo({}, true);
+      if (add === "issue") addRaised("issueList", {}, true);
+      if (add === "risk") addRaised("riskList", {}, true);
+      if (add) { updateCounts(); return; }
+      if (t.closest("[data-del]")) {
+        t.closest(".agenda, .line").remove();
+        updateCounts(); changed();
+        return;
+      }
+      const person = t.closest("[data-remove-person]");
+      if (person) { attendees.splice(Number(person.dataset.removePerson), 1); renderPeople(); changed(); }
+    });
+
+    function applyTemplate(name) {
+      const template = TEMPLATES[name];
+      $("category").value = template.category;
+      $("agendaList").innerHTML = "";
+      template.agenda.forEach((title) => addAgenda({ title }));
+      if (!$("title").value) $("title").value = name.replace(/^\S+\s/, "") + " " + $("meetingDate").value;
+      $("templates").remove();
+      autoGrow($("title"));
+      updateHeader();
+      updateCounts();
+      changed();
+      ($("agendaList").querySelector("textarea") || $("title")).focus();
+    }
+
+    function hasContent() {
+      return [...page.querySelectorAll("input:not([type=checkbox]):not([type=date]), textarea")].some((el) => el.value.trim() && el.id !== "category")
+        || attendees.length > 0;
+    }
+
+    // ───── 자동 저장 ─────
+    function changed() {
+      dirty = true;
+      clearTimeout(saveTimer);
+      setSaveState($("title").value.trim() ? "pending" : "needTitle");
+      saveTimer = setTimeout(() => { saveTimer = null; save(); }, 800);
+    }
+
+    function setSaveState(state) {
+      const box = $("saveState");
+      box.className = "save-state " + state;
+      const time = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+      $("saveText").textContent = {
+        idle: "작성 전", needTitle: "제목을 쓰면 자동 저장돼요", pending: "편집 중…", saving: "저장 중…",
+        saved: meeting ? `저장됨 · ${time}` : "저장됨", error: "저장 실패 · Ctrl+S 로 다시 시도",
+      }[state];
+    }
+
+    function collect() {
+      const v = (id) => $(id).value;
+      const rows = (selector) => [...page.querySelectorAll(selector)];
+      return {
+        title: v("title").trim(), meetingDate: v("meetingDate") || today(), startTime: v("startTime"), endTime: v("endTime"),
+        location: v("location"), category: v("category"), attendees: attendees.join(", "), author: v("author"),
+        agenda: rows("#agendaList .agenda").map((r) => ({ title: r.querySelector(".ag-title").value, discussion: r.querySelector("textarea").value })),
+        decisions: rows("#decisionList .line input").map((i) => i.value.trim()).filter(Boolean).join("\n"),
+        actionItems: rows("#todoList .todo").map((r) => ({
+          task: r.querySelector(".text").value, owner: r.querySelector(".owner").value,
+          due: r.querySelector(".due").value, status: r.querySelector(".status").value,
+        })),
+        issues: rows("#issueList .line").map(raisedItem),
+        risks: rows("#riskList .line").map(raisedItem),
+        attachments: v("attachments"),
+      };
+    }
+    const raisedItem = (r) => ({
+      code: r.dataset.code || "", text: r.querySelector(".text").value, raiser: r.querySelector(".raiser").value, date: r.querySelector(".date").value,
+    });
+
+    async function save() {
+      if (!$("title")) return;
+      if (!$("title").value.trim()) { setSaveState(dirty ? "needTitle" : "idle"); return; }
+      if (saving) { again = true; return; }
+      saving = true;
+      dirty = false;
+      setSaveState("saving");
+      try {
+        const data = collect();
+        meeting = meeting
+          ? await api(`/api/meetings/${meeting.id}`, { method: "PUT", body: JSON.stringify(data) })
+          : await api("/api/meetings", { method: "POST", body: JSON.stringify(data) });
+        history.replaceState(null, "", `/meetings2/note?id=${meeting.id}`);
+        $("templates")?.remove();
+        updateHeader();
+        setSaveState("saved");
+        notify("saved");
+      } catch (error) {
+        dirty = true;
+        setSaveState("error");
+        toast(error.message);
+      } finally {
+        saving = false;
+      }
+      if (again) { again = false; save(); }
+    }
+
+    // ───── ••• 메뉴 ─────
+    function closeMenu() { $("menu").classList.remove("open"); $("menuBtn").setAttribute("aria-expanded", "false"); }
+    $("menuBtn").onclick = (event) => {
+      event.stopPropagation();
+      const open = $("menu").classList.toggle("open");
+      $("menuBtn").setAttribute("aria-expanded", String(open));
+    };
+    document.addEventListener("click", (event) => { if (!event.target.closest("#menu")) closeMenu(); });
+    $("menu").addEventListener("click", async (event) => {
+      const act = event.target.closest("[data-act]")?.dataset.act;
+      if (!act) return;
+      closeMenu();
+      if (act === "print") window.print();
+      if (act === "copy") {
+        await navigator.clipboard.writeText(toMarkdown(collect()));
+        toast("마크다운으로 복사했습니다.");
+      }
+      if (act === "delete") {
+        if (!meeting) { dirty = false; clearTimeout(saveTimer); saveTimer = null; return requestClose(); }
+        if (!confirm(`‘${meeting.title}’ 회의록을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`)) return;
+        clearTimeout(saveTimer);
+        try {
+          await api(`/api/meetings/${meeting.id}`, { method: "DELETE" });
+          if (embedded) notify("deleted"); else location.href = "/meetings2";
+        } catch (error) { toast(error.message); }
+      }
+    });
+
+    function toMarkdown(m) {
+      const out = [`# ${m.title || "제목 없음"}`, "",
+        ...[`- 일시: ${m.meetingDate} ${m.startTime}${m.endTime ? " ~ " + m.endTime : ""}`.trim(),
+          m.location && `- 장소: ${m.location}`, m.category && `- 태그: ${m.category}`,
+          m.attendees && `- 참석자: ${m.attendees}`, m.author && `- 작성자: ${m.author}`].filter(Boolean)];
+      const agenda = m.agenda.filter((a) => a.title || a.discussion);
+      if (agenda.length) {
+        out.push("", "## 안건 및 논의");
+        agenda.forEach((a, i) => { out.push(`### ${i + 1}. ${a.title}`); lines(a.discussion).forEach((l) => out.push(`- ${l}`)); });
+      }
+      if (lines(m.decisions).length) out.push("", "## 결정 사항", ...lines(m.decisions).map((l) => `- ${l}`));
+      const todos = m.actionItems.filter((a) => a.task);
+      if (todos.length) out.push("", "## 액션 아이템", ...todos.map((a) =>
+        `- [${a.status === "완료" ? "x" : " "}] ${a.task}${a.owner ? ` @${a.owner}` : ""}${a.due ? ` (~${a.due})` : ""}${a.status !== "완료" && a.status !== "미착수" ? ` [${a.status}]` : ""}`));
+      const raised = (title, items) => {
+        items = items.filter((i) => i.text);
+        if (items.length) out.push("", `## ${title}`, ...items.map((i) => `- ${i.code ? i.code + " " : ""}${i.text}${i.raiser ? ` (${i.raiser}${i.date ? ", " + i.date : ""})` : ""}`));
+      };
+      raised("이슈", m.issues);
+      raised("리스크", m.risks);
+      if (m.attachments) out.push("", "## 첨부 · 메모", m.attachments);
+      return out.join("\n");
+    }
+
+    start();
+  </script>
+</body>
+</html>

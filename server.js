@@ -199,6 +199,17 @@ app.get("/meetings/form", (request, response) => {
   response.sendFile(path.join(__dirname, "meeting-form.html"));
 });
 
+// 회의록 관리2: 카드·캘린더로 보는 관리 화면과, 옆 패널에서 여는 문서형 작성 화면
+// (같은 meetings.db 의 회의록을 다른 모양으로 보여 줍니다)
+//   /meetings2                 → 관리 화면
+//   /meetings2/note?id=3       → 3번 회의록 문서 (id 가 없으면 새로 작성, date=YYYY-MM-DD 로 날짜 지정)
+app.get("/meetings2", (request, response) => {
+  response.sendFile(path.join(__dirname, "meetings2.html"));
+});
+app.get("/meetings2/note", (request, response) => {
+  response.sendFile(path.join(__dirname, "meeting-note.html"));
+});
+
 // 회의록 한 건 조회
 app.get("/api/meetings/:id", (request, response) => {
   const row = meetingsDb.prepare("SELECT * FROM Meeting WHERE MeetingId = ?").get(Number(request.params.id));

@@ -1,0 +1,526 @@
+<!doctype html>
+<!-- 회의록 관리2 화면입니다. 요즘 협업 도구(Notion·Linear 등)에서 많이 쓰는 형태로 만들었습니다. -->
+<!--  - 카드 보기(오늘·이번 주·이번 달… 묶음)와 캘린더 보기, 오른쪽에 모든 회의의 열린 할 일 모음 -->
+<!--  - 회의록을 누르면 오른쪽에서 문서형 작성 화면(/meetings2/note)이 패널로 미끄러져 열립니다. -->
+<!-- 데이터는 '회의록 관리' 화면과 같은 meetings.db 를 사용합니다. -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>회의록 관리2</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+      color: #1f2233;
+      background: #f7f7fa;
+      --brand: #6558d9;
+      --brand-dark: #5145c4;
+      --brand-soft: #f1efff;
+      --line: #e8e9f0;
+      --muted: #8a8ea3;
+      --text-2: #4b4f63;
+      --danger: #d64545;
+      --ok: #2f9e5b;
+      --soft: #f3f2ff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    button, input, select { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid #aaa2ff; outline-offset: 2px; }
+
+    /* ───── 왼쪽 메뉴 (다른 화면과 같은 모양) ───── */
+    body.with-nav { margin-left: 200px; }
+    .side-nav {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 10; width: 200px; padding: 20px 12px;
+      display: flex; flex-direction: column; gap: 4px; background: #fff; border-right: 1px solid var(--line);
+    }
+    .side-nav .brand { margin: 0 10px 16px; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--brand); }
+    .side-nav a {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+      color: #55596f; text-decoration: none; font-size: 15px; font-weight: 600;
+    }
+    .side-nav a:hover { background: var(--soft); color: #20233a; }
+    .side-nav a[aria-current="page"] { background: var(--brand); color: #fff; }
+    .side-nav .icon { width: 22px; text-align: center; }
+
+    /* ───── 위쪽: 제목, 검색, 보기 전환, 새 회의록 ───── */
+    .topbar { display: flex; align-items: center; gap: 12px; padding: 22px 28px 6px; flex-wrap: wrap; }
+    .topbar h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.02em; }
+    .topbar .sub { color: var(--muted); font-size: .9rem; }
+    .topbar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .search {
+      display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 10px;
+      padding: 0 10px; height: 38px; width: 260px;
+    }
+    .search input { border: 0; outline: 0; background: none; flex: 1; min-width: 0; }
+    .search kbd { font-size: .7rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-family: inherit; }
+    .segmented { display: inline-flex; background: #ececf3; border-radius: 10px; padding: 3px; }
+    .segmented button { border: 0; background: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: .88rem; color: var(--text-2); }
+    .segmented button[aria-pressed="true"] { background: #fff; color: #1f2233; font-weight: 700; box-shadow: 0 1px 3px #0000001a; }
+    .btn {
+      border: 0; border-radius: 10px; height: 38px; padding: 0 16px; cursor: pointer; background: var(--brand); color: #fff;
+      font-weight: 700; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { background: var(--brand-dark); }
+
+    /* 태그·조건 칩 */
+    .filters { display: flex; gap: 6px; padding: 10px 28px 0; flex-wrap: wrap; align-items: center; }
+    .filter-chip {
+      border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 5px 12px; cursor: pointer; font-size: .84rem; color: var(--text-2);
+    }
+    .filter-chip:hover { border-color: #cfcbf5; }
+    .filter-chip[aria-pressed="true"] { background: #1f2233; border-color: #1f2233; color: #fff; }
+    .filters .gap { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+
+    /* ───── 본문: 왼쪽 회의 목록 + 오른쪽 할 일 ───── */
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; padding: 18px 28px 40px; align-items: start; }
+
+    /* 카드 보기 */
+    .group { margin-bottom: 26px; }
+    .group h2 { font-size: .85rem; color: var(--muted); font-weight: 700; margin: 0 0 10px 2px; display: flex; gap: 8px; }
+    .group h2 span { font-weight: 500; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+    .card {
+      text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 14px; padding: 14px 16px 12px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 8px; min-height: 160px; transition: .15s;
+    }
+    .card:hover { border-color: #cfcbf5; box-shadow: 0 8px 24px #4a3fbf14; transform: translateY(-1px); }
+    .card .when { font-size: .8rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+    .card h3 { margin: 0; font-size: 1.02rem; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .card .snippet { font-size: .85rem; color: var(--text-2); line-height: 1.5; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .card .foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: .74rem; font-weight: 700; background: var(--brand-soft); color: var(--brand); white-space: nowrap; }
+    .avatars { display: flex; }
+    .avatar {
+      width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff;
+      font-size: .7rem; font-weight: 700; border: 2px solid #fff; margin-left: -6px; flex: 0 0 auto;
+    }
+    .avatars .avatar:first-child { margin-left: 0; }
+    .avatar.more { background: #e3e4ec; color: var(--text-2); }
+    .progress { display: inline-flex; align-items: center; gap: 6px; font-size: .78rem; color: var(--text-2); }
+    .ring { width: 18px; height: 18px; border-radius: 50%; }
+    .late-badge { font-size: .72rem; font-weight: 700; color: var(--danger); background: #fde8e8; padding: 1px 6px; border-radius: 6px; }
+
+    .empty-state { text-align: center; padding: 70px 20px; background: #fff; border: 1px dashed #d8d9e4; border-radius: 16px; color: var(--muted); }
+    .empty-state b { display: block; font-size: 1.1rem; color: #1f2233; margin-bottom: 6px; }
+    .empty-state .btn { margin-top: 16px; }
+
+    /* 캘린더 보기 */
+    .calendar { background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+    .cal-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+    .cal-head h2 { margin: 0 8px 0 0; font-size: 1.1rem; }
+    .cal-head button { border: 1px solid var(--line); background: #fff; border-radius: 8px; height: 30px; min-width: 30px; cursor: pointer; padding: 0 10px; }
+    .cal-head button:hover { background: var(--soft); }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .cal-grid .dow { padding: 8px; font-size: .78rem; color: var(--muted); text-align: center; border-bottom: 1px solid var(--line); }
+    .cal-grid .dow:nth-child(6) { color: #1d78c4; } .cal-grid .dow:nth-child(7) { color: var(--danger); }
+    .day {
+      min-height: 104px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 3px; min-width: 0;
+    }
+    .day:nth-child(7n + 7) { border-right: 0; }
+    .day:hover { background: #fbfbfe; }
+    .day.other { background: #fafafc; color: #b5b8c8; }
+    .day .d { font-size: .8rem; font-weight: 600; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; }
+    .day.today .d { background: var(--brand); color: #fff; }
+    .event {
+      border: 0; text-align: left; background: var(--brand-soft); color: #3f35a8; border-radius: 6px; padding: 3px 6px; font-size: .75rem;
+      cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;
+    }
+    .event:hover { background: #e2ddff; }
+    .day .add-hint { margin-top: auto; font-size: .7rem; color: var(--muted); opacity: 0; }
+    .day:hover .add-hint { opacity: 1; }
+
+    /* 오른쪽 할 일 모음 */
+    .todos { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+    .todos h2 { margin: 0 0 4px; font-size: 1rem; display: flex; justify-content: space-between; align-items: baseline; }
+    .todos h2 span { font-size: .8rem; color: var(--muted); font-weight: 500; }
+    .todos h3 { font-size: .76rem; color: var(--muted); margin: 14px 0 6px; font-weight: 700; letter-spacing: .02em; }
+    .todos h3.late { color: var(--danger); }
+    .todo { display: grid; grid-template-columns: 20px 1fr; gap: 8px; padding: 8px 6px; border-radius: 10px; align-items: start; }
+    .todo:hover { background: #fafafc; }
+    .todo input { width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--ok); cursor: pointer; }
+    .todo .task { font-size: .9rem; line-height: 1.4; }
+    .todo .info { font-size: .75rem; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 3px; }
+    .todo .info .avatar { width: 18px; height: 18px; font-size: .6rem; border: 0; margin: 0; }
+    .todo .info .due.late { color: var(--danger); font-weight: 700; }
+    .todo .from { border: 0; background: none; padding: 0; color: var(--brand); cursor: pointer; font-size: .75rem; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .todo .from:hover { text-decoration: underline; }
+    .todos .none { color: var(--muted); font-size: .85rem; padding: 18px 6px; text-align: center; }
+
+    /* ───── 오른쪽에서 열리는 패널 (문서형 작성 화면을 iframe 으로) ───── */
+    dialog.drawer {
+      margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(820px, 100vw); max-width: 100vw;
+      padding: 0; border: 0; border-left: 1px solid var(--line); box-shadow: -20px 0 60px #1f223326; background: #fff;
+    }
+    dialog.drawer[open] { animation: slide-in .22s ease-out; }
+    @keyframes slide-in { from { transform: translateX(40px); opacity: 0; } }
+    dialog.drawer::backdrop { background: #1f22332e; }
+    dialog.drawer iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+    .toast {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); z-index: 30;
+      background: #1f2233; color: #fff; padding: 10px 14px 10px 18px; border-radius: 10px; opacity: 0; transition: .2s;
+      pointer-events: none; display: flex; gap: 12px; align-items: center; font-size: .9rem;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+    .toast button { border: 0; background: none; color: #b9b2ff; font-weight: 700; cursor: pointer; }
+
+    @media (max-width: 1100px) {
+      .layout { grid-template-columns: 1fr; }
+      .todos { position: static; max-height: none; }
+    }
+    @media (max-width: 720px) {
+      body.with-nav { margin-left: 0; margin-top: 56px; }
+      .side-nav { bottom: auto; right: 0; width: auto; height: 56px; padding: 8px 12px; flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+      .side-nav .brand { display: none; }
+      .side-nav a { padding: 8px 10px; font-size: 14px; white-space: nowrap; }
+      .topbar, .filters, .layout { padding-left: 14px; padding-right: 14px; }
+      .search { width: 100%; }
+      .topbar .right { width: 100%; }
+      .day { min-height: 70px; }
+      .event { font-size: .68rem; padding: 2px 4px; }
+    }
+  </style>
+</head>
+<body class="with-nav">
+  <!-- 왼쪽 메뉴 -->
+  <nav class="side-nav" aria-label="메인 메뉴">
+    <div class="brand">MY PROJECT</div>
+    <a href="/"><span class="icon" aria-hidden="true">🔢</span>구구단</a>
+    <a href="/meetings"><span class="icon" aria-hidden="true">📋</span>회의록 관리</a>
+    <a href="/meetings2" aria-current="page"><span class="icon" aria-hidden="true">🗂️</span>회의록 관리2</a>
+  </nav>
+
+  <div class="topbar">
+    <h1>회의록</h1>
+    <span class="sub" id="subtitle"></span>
+    <div class="right">
+      <label class="search">🔍<input id="search" type="search" placeholder="회의록 검색" aria-label="회의록 검색"><kbd>/</kbd></label>
+      <div class="segmented" role="group" aria-label="보기 방식">
+        <button type="button" data-view="cards" aria-pressed="true">▦ 카드</button>
+        <button type="button" data-view="calendar" aria-pressed="false">📅 캘린더</button>
+      </div>
+      <button class="btn" type="button" id="newBtn">＋ 새 회의록</button>
+    </div>
+  </div>
+
+  <div class="filters" id="filters" aria-label="필터"></div>
+
+  <div class="layout">
+    <main id="main"></main>
+    <aside class="todos" aria-label="열린 할 일">
+      <h2>열린 할 일 <span id="todoTotal"></span></h2>
+      <div id="todoBody"></div>
+    </aside>
+  </div>
+
+  <dialog class="drawer" id="drawer" aria-label="회의록 문서">
+    <iframe id="drawerFrame" title="회의록 문서"></iframe>
+  </dialog>
+  <div class="toast" id="toast" role="status"><span id="toastText"></span><button type="button" id="toastUndo" hidden>되돌리기</button></div>
+
+  <script>
+    let meetings = [];
+    let view = "cards";                    // cards | calendar
+    let tagFilter = "";                    // 선택한 태그 ("" = 전체)
+    let openOnly = false;                  // 열린 할 일이 있는 회의만
+    let month = new Date();                // 캘린더에서 보고 있는 달
+    month.setDate(1);
+
+    const $ = (id) => document.getElementById(id);
+    const pad = (n) => String(n).padStart(2, "0");
+    const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const today = () => ymd(new Date());
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    const people = (m) => m.attendees.split(",").map((s) => s.trim()).filter(Boolean);
+    const isOpen = (a) => a.status !== "완료";
+    const isLate = (a) => isOpen(a) && a.status !== "보류" && a.due && a.due < today();
+
+    function avatar(name) {
+      const colors = ["#6558d9", "#e0703a", "#2f9e5b", "#1d78c4", "#c2417d", "#8a6d1f", "#3c8c8c", "#7a4fc4"];
+      const index = [...name].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % colors.length;
+      return `<span class="avatar" style="background:${colors[index]}" title="${esc(name)}">${esc(name.slice(0, 1))}</span>`;
+    }
+
+    let undoAction = null;
+    function toast(message, undo = null) {
+      $("toastText").textContent = message;
+      undoAction = undo;
+      $("toastUndo").hidden = !undo;
+      $("toast").classList.add("show");
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => $("toast").classList.remove("show"), undo ? 5000 : 2200);
+    }
+    $("toastUndo").onclick = () => { $("toast").classList.remove("show"); undoAction?.(); };
+
+    // ───── 데이터 ─────
+    async function load() {
+      try {
+        const response = await fetch("/api/meetings");
+        if (!response.ok) throw new Error(`요청 실패 (${response.status})`);
+        meetings = await response.json();
+      } catch (error) {
+        $("main").innerHTML = `<div class="empty-state"><b>회의록을 불러오지 못했습니다</b>${esc(error.message)}</div>`;
+        return;
+      }
+      renderAll();
+    }
+
+    async function putMeeting(m) {
+      const response = await fetch(`/api/meetings/${m.id}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m),
+      });
+      if (!response.ok) throw new Error("저장하지 못했습니다.");
+    }
+
+    function filtered() {
+      const keyword = $("search").value.trim().toLowerCase();
+      return meetings.filter((m) => {
+        if (tagFilter && m.category !== tagFilter) return false;
+        if (openOnly && !m.actionItems.some(isOpen)) return false;
+        if (!keyword) return true;
+        return [m.title, m.attendees, m.author, m.location, m.category, m.decisions, m.attachments,
+          ...m.agenda.map((a) => a.title + " " + a.discussion), ...m.actionItems.map((a) => a.task + " " + a.owner),
+          ...m.issues.map((i) => i.text), ...m.risks.map((r) => r.text)].join(" ").toLowerCase().includes(keyword);
+      });
+    }
+
+    // ───── 그리기 ─────
+    function renderAll() {
+      const thisWeek = meetings.filter((m) => groupOf(m.meetingDate) === "이번 주" || m.meetingDate === today()).length;
+      $("subtitle").textContent = `전체 ${meetings.length}개 · 이번 주 ${thisWeek}개`;
+      renderFilters();
+      renderMain();
+      renderTodos();
+    }
+
+    function renderFilters() {
+      const tags = [...new Set(meetings.map((m) => m.category).filter(Boolean))];
+      if (tagFilter && !tags.includes(tagFilter)) tagFilter = "";
+      $("filters").innerHTML =
+        `<button type="button" class="filter-chip" data-tag="" aria-pressed="${!tagFilter}">전체</button>` +
+        tags.map((t) => `<button type="button" class="filter-chip" data-tag="${esc(t)}" aria-pressed="${t === tagFilter}"># ${esc(t)}</button>`).join("") +
+        `<span class="gap"></span><button type="button" class="filter-chip" id="openOnly" aria-pressed="${openOnly}">☐ 할 일 남은 회의만</button>`;
+    }
+
+    function renderMain() {
+      if (view === "calendar") return renderCalendar();
+      const list = filtered().sort((a, b) => (b.meetingDate + b.startTime).localeCompare(a.meetingDate + a.startTime));
+      if (!meetings.length) {
+        $("main").innerHTML = `<div class="empty-state"><b>첫 회의록을 만들어 보세요</b>
+          템플릿을 골라 바로 시작할 수 있고, 쓰는 동안 자동으로 저장됩니다.<br>
+          <button class="btn" type="button" data-new>＋ 새 회의록</button></div>`;
+        return;
+      }
+      if (!list.length) {
+        $("main").innerHTML = `<div class="empty-state"><b>찾는 회의록이 없어요</b>검색어나 필터를 바꿔 보세요.</div>`;
+        return;
+      }
+      // 날짜에 따라 예정 / 오늘 / 이번 주 / 이번 달 / 월별로 묶습니다.
+      const groups = new Map();
+      list.forEach((m) => {
+        const key = groupOf(m.meetingDate);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(m);
+      });
+      $("main").innerHTML = [...groups].map(([name, items]) => `
+        <section class="group">
+          <h2>${esc(name)} <span>${items.length}</span></h2>
+          <div class="cards">${items.map(card).join("")}</div>
+        </section>`).join("");
+    }
+
+    function groupOf(date) {
+      const now = new Date(today() + "T00:00:00");
+      const d = new Date(date + "T00:00:00");
+      if (date > today()) return "예정";
+      if (date === today()) return "오늘";
+      const monday = new Date(now);
+      monday.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // 이번 주 월요일
+      if (d >= monday) return "이번 주";
+      if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return "이번 달";
+      return `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
+    }
+
+    function card(m) {
+      const names = people(m);
+      const total = m.actionItems.length;
+      const done = total - m.actionItems.filter(isOpen).length;
+      const late = m.actionItems.filter(isLate).length;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      const snippet = m.agenda.map((a) => a.title).filter(Boolean).join(" · ")
+        || m.agenda.map((a) => a.discussion).join(" ").trim() || m.decisions.split("\n")[0] || "내용 없음";
+      const day = "일월화수목금토"[new Date(m.meetingDate + "T00:00:00").getDay()];
+      return `<button type="button" class="card" data-open="${m.id}">
+        <span class="when"><span>${esc(m.meetingDate.slice(5).replace("-", "."))} (${day})${m.startTime ? " · " + esc(m.startTime) : ""}${m.location ? " · " + esc(m.location) : ""}</span>
+          ${m.category ? `<span class="tag">${esc(m.category)}</span>` : ""}</span>
+        <h3>${esc(m.title)}</h3>
+        <span class="snippet">${esc(snippet)}</span>
+        <span class="foot">
+          <span class="avatars">${names.slice(0, 4).map(avatar).join("")}${names.length > 4 ? `<span class="avatar more">+${names.length - 4}</span>` : ""}</span>
+          <span class="progress">
+            ${late ? `<span class="late-badge">지연 ${late}</span>` : ""}
+            ${total ? `<span class="ring" style="background:conic-gradient(var(--ok) ${pct}%, #e6e7ef 0)"></span>${done}/${total}` : ""}
+          </span>
+        </span>
+      </button>`;
+    }
+
+    function renderCalendar() {
+      const list = filtered();
+      const first = new Date(month);
+      const start = new Date(first);
+      start.setDate(1 - ((first.getDay() + 6) % 7)); // 그 주 월요일부터
+      const days = [];
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + i);
+        days.push(d);
+      }
+      const byDate = (date) => list.filter((m) => m.meetingDate === date)
+        .sort((a, b) => (a.startTime || "").localeCompare(b.startTime || ""));
+      $("main").innerHTML = `
+        <div class="calendar">
+          <div class="cal-head">
+            <h2>${month.getFullYear()}년 ${month.getMonth() + 1}월</h2>
+            <button type="button" data-month="-1" aria-label="이전 달">‹</button>
+            <button type="button" data-month="0">오늘</button>
+            <button type="button" data-month="1" aria-label="다음 달">›</button>
+          </div>
+          <div class="cal-grid">
+            ${["월", "화", "수", "목", "금", "토", "일"].map((d) => `<div class="dow">${d}</div>`).join("")}
+            ${days.map((d) => {
+              const date = ymd(d);
+              const events = byDate(date);
+              return `<div class="day ${d.getMonth() !== month.getMonth() ? "other" : ""} ${date === today() ? "today" : ""}" data-date="${date}">
+                <span class="d">${d.getDate()}</span>
+                ${events.slice(0, 3).map((m) => `<button type="button" class="event" data-open="${m.id}" title="${esc(m.title)}">${m.startTime ? esc(m.startTime) + " " : ""}${esc(m.title)}</button>`).join("")}
+                ${events.length > 3 ? `<span class="add-hint" style="opacity:1">+${events.length - 3}개 더</span>` : `<span class="add-hint">＋ 새 회의록</span>`}
+              </div>`;
+            }).join("")}
+          </div>
+        </div>`;
+    }
+
+    // 모든 회의의 열린 할 일을 기한 기준으로 묶어 보여 줍니다.
+    function renderTodos() {
+      const all = meetings.flatMap((m) => m.actionItems.map((a, index) => ({ ...a, index, meeting: m }))).filter(isOpen);
+      $("todoTotal").textContent = `${all.length}개`;
+      if (!all.length) { $("todoBody").innerHTML = `<div class="none">🎉 남은 할 일이 없습니다</div>`; return; }
+      const weekEnd = new Date(today() + "T00:00:00");
+      weekEnd.setDate(weekEnd.getDate() + 7);
+      const groups = [
+        ["기한 지남", all.filter(isLate), "late"],
+        ["7일 안에", all.filter((a) => !isLate(a) && a.due && a.due <= ymd(weekEnd)), ""],
+        ["나중에 · 기한 없음", all.filter((a) => !isLate(a) && (!a.due || a.due > ymd(weekEnd))), ""],
+      ];
+      $("todoBody").innerHTML = groups.filter(([, items]) => items.length).map(([name, items, cls]) => `
+        <h3 class="${cls}">${name} · ${items.length}</h3>
+        ${items.sort((a, b) => (a.due || "9").localeCompare(b.due || "9")).map((a) => `
+          <div class="todo">
+            <input type="checkbox" data-done="${a.meeting.id}:${a.index}" aria-label="완료 처리">
+            <div>
+              <div class="task">${esc(a.task)}</div>
+              <div class="info">
+                ${a.owner ? avatar(a.owner) + esc(a.owner) : ""}
+                ${a.due ? `<span class="due ${isLate(a) ? "late" : ""}">~${esc(a.due.slice(5).replace("-", "."))}</span>` : ""}
+                ${a.status !== "미착수" ? `<span>${esc(a.status)}</span>` : ""}
+                <button type="button" class="from" data-open="${a.meeting.id}" title="${esc(a.meeting.title)}">↗ ${esc(a.meeting.title)}</button>
+              </div>
+            </div>
+          </div>`).join("")}`).join("");
+    }
+
+    // 할 일 체크 → 그 회의록의 액션 아이템을 '완료'로 저장 (되돌리기 가능)
+    async function setTodoStatus(meetingId, index, status) {
+      const m = meetings.find((x) => x.id === meetingId);
+      if (!m) return;
+      const before = m.actionItems[index].status;
+      const updated = { ...m, actionItems: m.actionItems.map((a, i) => (i === index ? { ...a, status } : a)) };
+      try {
+        await putMeeting(updated);
+        await load();
+        if (status === "완료") toast("완료 처리했습니다.", () => setTodoStatus(meetingId, index, before));
+      } catch (error) {
+        toast(error.message);
+        load();
+      }
+    }
+
+    // ───── 옆 패널 ─────
+    function openDrawer(url) {
+      $("drawerFrame").src = url;
+      if (!$("drawer").open) $("drawer").showModal();
+      $("drawerFrame").focus();
+    }
+    function closeDrawer() {
+      $("drawer").close();
+      $("drawerFrame").src = "about:blank";
+    }
+    const askClose = () => $("drawerFrame").contentWindow?.postMessage({ type: "requestClose" }, location.origin);
+    $("drawer").addEventListener("cancel", (event) => { event.preventDefault(); askClose(); });
+    $("drawer").addEventListener("click", (event) => {
+      // 패널 바깥(어두운 배경)을 누르면 닫기
+      const r = $("drawer").getBoundingClientRect();
+      if (event.target === $("drawer") && event.clientX < r.left) askClose();
+    });
+    window.addEventListener("message", (event) => {
+      if (event.origin !== location.origin || event.data?.source !== "meeting-note") return;
+      if (event.data.type === "saved") load();
+      if (event.data.type === "deleted") { closeDrawer(); load(); toast("삭제했습니다."); }
+      if (event.data.type === "close") closeDrawer();
+    });
+
+    // ───── 이벤트 ─────
+    $("newBtn").onclick = () => openDrawer("/meetings2/note");
+    $("search").addEventListener("input", renderMain);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "/" && document.activeElement.tagName !== "INPUT" && !$("drawer").open) { event.preventDefault(); $("search").focus(); }
+    });
+
+    document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+      view = b.dataset.view;
+      document.querySelectorAll("[data-view]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      renderMain();
+    }));
+
+    $("filters").addEventListener("click", (event) => {
+      const chip = event.target.closest("button");
+      if (!chip) return;
+      if (chip.id === "openOnly") openOnly = !openOnly;
+      else tagFilter = chip.dataset.tag;
+      renderFilters();
+      renderMain();
+    });
+
+    document.body.addEventListener("click", (event) => {
+      const open = event.target.closest("[data-open]");
+      if (open) { openDrawer(`/meetings2/note?id=${open.dataset.open}`); return; }
+      if (event.target.closest("[data-new]")) { openDrawer("/meetings2/note"); return; }
+      const nav = event.target.closest("[data-month]");
+      if (nav) {
+        const step = Number(nav.dataset.month);
+        if (step === 0) { month = new Date(); month.setDate(1); } else month.setMonth(month.getMonth() + step);
+        renderCalendar();
+        return;
+      }
+      const day = event.target.closest(".day[data-date]");
+      if (day) openDrawer(`/meetings2/note?date=${day.dataset.date}`);
+    });
+
+    $("todoBody").addEventListener("change", (event) => {
+      const box = event.target.closest("[data-done]");
+      if (!box) return;
+      const [id, index] = box.dataset.done.split(":").map(Number);
+      box.closest(".todo").style.opacity = ".4";
+      setTodoStatus(id, index, "완료");
+    });
+
+    load();
+  </script>
+</body>
+</html>
